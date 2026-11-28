@@ -47,8 +47,8 @@ build198x-adf manifest mygame.adf > mygame.manifest.json
 build198x-adf extract mygame.adf s/startup-sequence -o startup.txt
 ```
 
-Output is human-readable by default; pass `--format json` on any verb for a
-single machine-readable line. Disks are written atomically.
+Output is human-readable by default. Pass `--format json` on any verb for a
+single machine-readable line. `master` and `create` write disks atomically.
 
 ## Verbs
 
@@ -70,6 +70,26 @@ single machine-readable line. Disks are written atomically.
   an existing host file is kept unless `--force` is given.
 - **`manifest <disk.adf>`** — canonical, schema-versioned provenance JSON;
   `inspect` is an alias.
+
+## Checksum fixtures
+
+```sh
+build198x-adf mutate mygame.adf boot-checksum -o bad-boot.adf --format json
+build198x-adf mutate mygame.adf root-checksum -o bad-root.adf
+```
+
+Each mutation flips the low bit of the named checksum and keeps every other
+byte. The source must pass `verify`. The standalone tool confirms that the
+result fails at the named checksum before writing it. Give each fixture a new
+destination path. The source and any existing destination are kept intact.
+
+The receipt reports both SHA-256 hashes, the affected block, the zero-based
+byte offset in the image, and the old and new big-endian 32-bit checksum
+values. These two mutations cover the whole volume, so the Amiga path is
+`null` in JSON. JSON records `checksum_repaired: false`.
+
+Use these deliberately malformed images as targeted regression fixtures.
+Keep fuzzing to explore failures outside the named cases.
 
 ## Provenance schema
 

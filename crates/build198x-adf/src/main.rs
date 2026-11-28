@@ -11,6 +11,7 @@
 //! build198x-adf info   <disk.adf> [--recursive]                                # label, fs, contents
 //! build198x-adf extract <disk.adf> <amiga-path> -o <host-path> [--force]       # copy one file out
 //! build198x-adf manifest <disk.adf>                                             # canonical provenance JSON
+//! build198x-adf mutate <disk.adf> <mutation> -o <out.adf>                        # negative-test fixture
 //! ```
 //!
 //! Output is human-readable by default; pass `--format json` on any verb for a
@@ -25,6 +26,8 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod fixture;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -46,6 +49,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("info") => cmd_info(&args[1..]),
         Some("extract") => cmd_extract(&args[1..]),
         Some("manifest" | "inspect") => cmd_manifest(&args[1..]),
+        Some("mutate") => fixture::run(&args[1..]),
         _ => cmd_master(args),
     }
 }
@@ -82,15 +86,7 @@ fn manifest_json(img: &[u8]) -> Result<String, String> {
     let geometry = disk.geometry();
     let entries = recursive_entries(&disk)?;
     let report = disk.check();
-    // sha2 0.11's digest no longer implements LowerHex; format the bytes.
-    let hash: String =
-        Sha256::digest(img)
-            .iter()
-            .fold(String::with_capacity(64), |mut hex, byte| {
-                hex.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
-                hex.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0'));
-                hex
-            });
+    let hash = sha256_hex(img);
     let mut out = format!(
         "{{\"schema\":\"{ADF_MANIFEST_SCHEMA}\",\"cli_version\":\"{}\",\"library\":{{\"name\":\"format198x-commodore-amiga-adf\",\"version\":\"{FORMAT198X_ADF_VERSION}\"}},\"disk\":{{\"sha256\":\"{hash}\",\"bytes\":{},\"geometry\":{{\"cylinders\":{},\"heads\":{},\"sectors_per_track\":{},\"blocks\":{}}},\"filesystem\":\"{}\",\"label\":\"{}\"}},\"boot\":{{\"checksum_valid\":{}}},\"root\":{{\"block\":{},\"bitmap_valid_flag\":{},\"bitmap_blocks\":{},\"bitmap_extension\":{}}},\"entries\":[",
         env!("CARGO_PKG_VERSION"),
@@ -178,6 +174,16 @@ fn manifest_json(img: &[u8]) -> Result<String, String> {
     }
     out.push_str("]}}");
     Ok(out)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            hex.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+            hex.push(char::from_digit(u32::from(byte & 0xf), 16).unwrap_or('0'));
+            hex
+        })
 }
 
 fn json_u32_array(values: &[u32]) -> String {
@@ -1242,7 +1248,8 @@ fn top_usage() -> String {
      \x20 build198x-adf verify <disk.adf>                  check an ADF's integrity\n\
      \x20 build198x-adf info <disk.adf> [--recursive]       show label, filesystem, and contents\n\
      \x20 build198x-adf extract <disk.adf> <path> -o <out>  copy one file's bytes out of a disk\n\
-     \x20 build198x-adf manifest <disk.adf>                 emit canonical provenance JSON\n\n\
+     \x20 build198x-adf manifest <disk.adf>                 emit canonical provenance JSON\n\
+     \x20 build198x-adf mutate <disk.adf> <mutation> -o <out.adf>  write a negative-test fixture\n\n\
      Every verb takes --format text|json (default text). Run `<verb> --help`\n\
      for the verb's own options."
         .to_owned()
@@ -1250,6 +1257,9 @@ fn top_usage() -> String {
 
 fn verb_usage(verb: &str) -> String {
     match verb {
+        "mutate" => "build198x-adf mutate <disk.adf> <boot-checksum|root-checksum> -o <out.adf> [--format text|json]\n\n\
+                     The source must pass verification. The output path must be new."
+            .to_owned(),
         "create" => "build198x-adf create — build an ADF volume from files and directories\n\n\
              Usage:\n\
              \x20 build198x-adf create <out.adf> [options]\n\n\
