@@ -377,3 +377,134 @@ fn hash_chain_mutations_refuse_the_root_and_inner_chain_entries() {
         assert!(!f.0.join("out.adf").exists());
     }
 }
+
+/// An OFS disk with a two-block file, a one-block file, an empty file and a
+/// directory, and an FFS disk with the two-block file.
+fn data_sources() -> (Vec<u8>, Vec<u8>) {
+    let two = vec![b'x'; 1000];
+    let mut ofs = Volume::new("Fixture", FileSystem::Ofs);
+    ofs.add_file("two.bin", &two).expect("add file");
+    ofs.add_file("one.bin", b"one block\n").expect("add file");
+    ofs.add_file("empty.bin", b"").expect("add file");
+    ofs.add_dir("dir").expect("add directory");
+    let mut ffs = Volume::new("Fixture", FileSystem::Ffs);
+    ffs.add_file("two.bin", &two).expect("add file");
+    (
+        ofs.build().expect("OFS image"),
+        ffs.build().expect("FFS image"),
+    )
+}
+
+#[test]
+fn data_mutations_damage_only_the_first_data_block() {
+    let (source, _) = data_sources();
+    let f = Fixture::new("data");
+    std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+    let disk = Disk::open(&source).expect("source opens");
+    let root = disk.geometry().root_block();
+    for path in ["two.bin", "one.bin"] {
+        let file = disk
+            .inspect(path)
+            .expect("path exists")
+            .file
+            .expect("a file");
+        let first = file.ofs_data_chain[0].block;
+        let header = file.header_block;
+        let mut names = vec![
+            ("data-checksum", "OFS data-block checksum", false),
+            ("data-owner", "filesystem structure", true),
+            ("data-sequence", "filesystem structure", true),
+        ];
+        if file.ofs_data_chain.len() > 1 {
+            names.push(("data-next", "filesystem structure", true));
+        }
+        for (name, reason, repaired) in names {
+            let output = format!("{name}-{path}.adf");
+            let run = f.run(&[
+                "mutate",
+                "source.adf",
+                name,
+                "--path",
+                path,
+                "-o",
+                &output,
+                "--format",
+                "json",
+            ]);
+            assert!(run.status.success(), "{name} {path}: {run:?}");
+            let receipt = String::from_utf8(run.stdout).expect("JSON receipt");
+            for field in [
+                format!("\"block\":{first}"),
+                format!("\"checksum_repaired\":{repaired}"),
+            ] {
+                assert!(receipt.contains(&field), "missing {field}: {receipt}");
+            }
+
+            let mutant = f.read(&output);
+            let start = first as usize * 512;
+            let changed = differing(&source, &mutant);
+            assert!(!changed.is_empty(), "{name} {path}");
+            assert!(
+                changed.iter().all(|&at| (start..start + 512).contains(&at)),
+                "{name} {path} changed {changed:?}"
+            );
+            let fixture = Disk::open(&mutant).expect("fixture opens");
+            assert!(
+                matches!(fixture.verify(), Err(Error::Corrupt { what }) if what == reason),
+                "{name} {path}"
+            );
+            let problems = fixture.check().problems;
+            let expected = match name {
+                "data-checksum" => {
+                    problems.len() == 2
+                        && problems.iter().all(|p| {
+                            matches!(p, Problem::Checksum { block, what: "data", .. } if *block == first)
+                        })
+                }
+                "data-owner" => matches!(
+                    problems.as_slice(),
+                    [Problem::InvalidField { block, field: "header key", expected, found, .. }]
+                        if *block == first && *expected == header && *found == root
+                ),
+                "data-sequence" => matches!(
+                    problems.as_slice(),
+                    [Problem::InvalidField { block, field: "sequence", expected: 1, found: 2, .. }]
+                        if *block == first
+                ),
+                _ => matches!(
+                    problems.as_slice(),
+                    [Problem::DataChainMismatch { linked_chain, .. }, Problem::ShortFile { .. }]
+                        if *linked_chain == vec![first]
+                ),
+            };
+            assert!(expected, "{name} {path}: {problems:?}");
+        }
+    }
+}
+
+#[test]
+fn data_mutations_refuse_unsuitable_selections() {
+    let (ofs, ffs) = data_sources();
+    let f = Fixture::new("data-refusals");
+    std::fs::write(f.0.join("ofs.adf"), &ofs).expect("write OFS source");
+    std::fs::write(f.0.join("ffs.adf"), &ffs).expect("write FFS source");
+    for (disk, name, path, reason) in [
+        ("ffs.adf", "data-owner", "two.bin", "need an OFS disk"),
+        ("ofs.adf", "data-checksum", "dir", "is a directory"),
+        (
+            "ofs.adf",
+            "data-sequence",
+            "empty.bin",
+            "has 0 data block(s)",
+        ),
+        ("ofs.adf", "data-next", "one.bin", "needs at least 2"),
+    ] {
+        let output = f.run(&["mutate", disk, name, "--path", path, "-o", "out.adf"]);
+        assert_eq!(output.status.code(), Some(1), "{name} {path}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+        assert!(!f.0.join("out.adf").exists());
+    }
+}

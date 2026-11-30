@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use format198x_commodore_amiga_adf::{Disk, Error, Problem};
+use format198x_commodore_amiga_adf::{Disk, Error, FileSystem, Problem};
 
 use super::{Format, json_escape, read_bytes, sha256_hex, take_format, verb_arg_error, verb_usage};
 
@@ -91,6 +91,40 @@ const MUTATIONS: &[Mutation] = &[
         verify: "block pointer out of range",
         problems: &["block out of range (hash chain)"],
         apply: hash_chain_range,
+    },
+    Mutation {
+        name: "data-checksum",
+        needs_path: true,
+        checksum_repaired: false,
+        verify: "OFS data-block checksum",
+        // check() reads each OFS data checksum twice, once from the pointer
+        // table and once along the linked chain, so one bad block reports twice.
+        problems: &["checksum (data)", "checksum (data)"],
+        apply: data_checksum,
+    },
+    Mutation {
+        name: "data-owner",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "filesystem structure",
+        problems: &["invalid field (header key)"],
+        apply: data_owner,
+    },
+    Mutation {
+        name: "data-sequence",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "filesystem structure",
+        problems: &["invalid field (sequence)"],
+        apply: data_sequence,
+    },
+    Mutation {
+        name: "data-next",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "filesystem structure",
+        problems: &["data chain mismatch", "short file"],
+        apply: data_next,
     },
 ];
 
@@ -385,6 +419,86 @@ fn relink_hash_chain(image: &mut [u8], header: u32, target: u32) -> Result<Chang
         offset,
         old,
         new: target,
+    })
+}
+
+// OFS data blocks: type, header key, sequence number, data size, next data
+// block and checksum occupy the first six longwords.
+const DATA_HEADER_KEY: usize = 4;
+const DATA_SEQUENCE: usize = 8;
+const DATA_NEXT: usize = 16;
+const DATA_CHECKSUM: usize = 20;
+
+fn data_checksum(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let (_, data) = ofs_data(image, path, 1)?;
+    flip_low_bit(image, data[0], DATA_CHECKSUM)
+}
+
+fn data_owner(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let (_, data) = ofs_data(image, path, 1)?;
+    // Name the root as owner: a real header block, but not this file's.
+    let root = Disk::open(image)
+        .map_err(|error| error.to_string())?
+        .geometry()
+        .root_block();
+    set_field(image, data[0], DATA_HEADER_KEY, |_| root)
+}
+
+fn data_sequence(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let (_, data) = ofs_data(image, path, 1)?;
+    set_field(image, data[0], DATA_SEQUENCE, |old| old.wrapping_add(1))
+}
+
+fn data_next(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let (_, data) = ofs_data(image, path, 2)?;
+    set_field(image, data[0], DATA_NEXT, |_| 0)
+}
+
+/// The OFS data blocks of the file `path` names, in sequence order, refusing
+/// a file with fewer than `at_least` of them.
+fn ofs_data(image: &[u8], path: Option<&str>, at_least: usize) -> Result<(u32, Vec<u32>), String> {
+    let path = path.ok_or("this mutation needs --path")?;
+    let disk = Disk::open(image).map_err(|error| error.to_string())?;
+    if disk.filesystem() != FileSystem::Ofs {
+        return Err(
+            "data-block mutations need an OFS disk; FFS data blocks carry no header".to_owned(),
+        );
+    }
+    let file = disk
+        .inspect(path)
+        .map_err(|error| error.to_string())?
+        .file
+        .ok_or_else(|| format!("{path} is a directory; select a file"))?;
+    let blocks: Vec<u32> = file.ofs_data_chain.iter().map(|d| d.block).collect();
+    if blocks.len() < at_least {
+        return Err(format!(
+            "{path} has {} data block(s); this mutation needs at least {at_least}",
+            blocks.len()
+        ));
+    }
+    Ok((file.header_block, blocks))
+}
+
+/// Replace one longword of a header-style block and repair its checksum.
+fn set_field(
+    image: &mut [u8],
+    block: u32,
+    field: usize,
+    change: impl FnOnce(u32) -> u32,
+) -> Result<Change, String> {
+    let offset = block as usize * BLOCK_BYTES + field;
+    let old = read_u32(image, offset);
+    let new = change(old);
+    if new == old {
+        return Err(format!("block {block} already holds that value"));
+    }
+    write_u32(image, offset, new);
+    repair_checksum(image, block, 20);
+    Ok(Change {
+        block,
+        offset,
+        old,
+        new,
     })
 }
 
