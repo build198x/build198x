@@ -29,6 +29,7 @@ from generate_release_workflow import (
     REQUIRED,
     RUNNER,
     SIGNED_BUILD_STEP,
+    original_installs,
     transform,
 )
 from release_dispatch import REPLACEMENTS
@@ -445,7 +446,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_full_generation_transform_and_drift(self) -> None:
         text = (ROOT / ".github/workflows/build198x-release.yml").read_text()
-        original = text
+        original = original_installs(text)
         for old, new, _ in reversed(REPLACEMENTS):
             original = original.replace(new, old)
         original = (

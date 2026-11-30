@@ -83,10 +83,20 @@ jobs:
           fi
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install dist
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        # GitHub's release-asset links can arrive already expired (HTTP 618),
+        # so each attempt starts again from the release URL for a fresh link.
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
+        env:
+          INSTALL_DIST: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if bash -o pipefail -c "$INSTALL_DIST"; then
+              exit 0
+            fi
+            echo "dist install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -154,7 +164,39 @@ jobs:
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
       - name: Install dist
-        run: ${{ matrix.install_dist.run }}
+        if: runner.os != 'Windows'
+        # GitHub's release-asset links can arrive already expired (HTTP 618),
+        # so each attempt starts again from the release URL for a fresh link.
+        shell: bash
+        env:
+          INSTALL_DIST: ${{ matrix.install_dist.run }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if bash -o pipefail -c "$INSTALL_DIST"; then
+              exit 0
+            fi
+            echo "dist install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Install dist (Windows)
+        if: runner.os == 'Windows'
+        # GitHub's release-asset links can arrive already expired (HTTP 618),
+        # so each attempt starts again from the release URL for a fresh link.
+        shell: pwsh
+        env:
+          INSTALL_DIST: ${{ matrix.install_dist.run }}
+        run: |
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+              Invoke-Expression $env:INSTALL_DIST
+              exit 0
+            } catch {
+              Write-Warning "dist install attempt $attempt failed: $_"
+            }
+            Start-Sleep -Seconds (15 * $attempt)
+          }
+          exit 1
       # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
