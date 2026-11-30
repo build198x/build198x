@@ -38,7 +38,7 @@ brew install build198x/tap/build198x
 
 ## Install
 
-Prebuilt binaries for each release are on the [Releases page](https://github.com/build198x/build198x/releases) (built by cargo-dist). The full `build198x` binary is distributed there. The lean ADF-only binary is also published to crates.io:
+Prebuilt binaries for each release are on the [Releases page](https://github.com/build198x/build198x/releases) (built by cargo-dist). The macOS binaries are signed with a Developer ID and notarised by Apple, so a downloaded copy runs without a Gatekeeper warning. The full `build198x` binary is distributed there. The lean ADF-only binary is also published to crates.io:
 
 ```sh
 cargo install build198x-adf
