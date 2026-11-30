@@ -11,12 +11,18 @@ curriculum inputs, compares hosts, or loads the output on the machine.
 
 ## The three workflows
 
-Inputs come from `code198x/code-samples` pinned at `b8013a2e`. Each workflow
-already has committed outputs, which serve as a reference.
+Inputs come from `code198x/code-samples` pinned at `b8013a2e`.
+
+**What the references are.** Each workflow has an existing output to compare
+with, but Build198x made all of them: the committed `meteor-storm.scr` came
+from `build198x image`, the committed `signal.adf` from `build198x adf`, and
+the tape's loader from `build198x basic`. `meteor-storm.tap` is not committed
+at all (`*.tap` is git-ignored); it is rebuilt from unit 36's recipe. A match
+therefore shows the output is **unchanged**, not that it is correct.
 
 | # | Workflow | Commands | Inputs | Reference |
 |---|---|---|---|---|
-| 1 | Spectrum game tape | `image`, `basic`, `tape` | Meteor Storm unit 36: `loading-screen.png`, `loader.bas`, the assembled CODE | committed `meteor-storm.scr` and `meteor-storm.tap` |
+| 1 | Spectrum game tape | `image`, `basic`, `tape` | Meteor Storm unit 36: `loading-screen.png`, `loader.bas`, the assembled CODE | committed `meteor-storm.scr`; the tape from unit 36's recipe |
 | 2 | Amiga game disk | `adf` (combined CLI) and `build198x-adf master` | Signal unit 16: the assembled hunk executable | committed `signal.adf` |
 | 3 | BASIC listings | `basic lint`, `basic` build | every Spectrum and C64 listing `scripts/check-basic.sh` covers | the ROM's own `LIST` |
 
@@ -38,10 +44,10 @@ way a user would, not a source build.
 1. **Same bytes everywhere.** Every host produces byte-identical output, with
    SHA-256 recorded per host. The control: a deliberately changed input must
    change the hash.
-2. **Matches the reference, or the difference is explained.** Compare with the
-   committed output. Workflow 1's tape is new composition, so its check is
-   behaviour, not bytes: it must load and reach the same state as the
-   committed tape.
+2. **Unchanged since the earlier build.** Compare with the existing output.
+   This is a regression check only. The tape is also compared with the
+   recipe's Asm198x-made screen and CODE blocks, which is agreement between
+   sibling tools, not proof.
 3. **Runs on the machine, checked by a tool that isn't ours.** Agreement
    between sibling tools can share a defect.
    - Spectrum: load the tape in Emu198x (latest) to the game's entry point,
@@ -59,8 +65,17 @@ way a user would, not a source build.
    required host. Record each setup step, anything the docs leave out, and how
    long the first artifact takes.
 
+Two checks in step 2 read the output from the machine's documentation, with
+no Build198x code (`scripts/audit/independent.py`): the SCREEN$ is decoded
+pixel by pixel and compared with the source picture, and each tape block is
+checked against what the ROM's `LOAD` expects. They rank above the
+comparisons and below check 3, because they are still written in this family.
+
 Each result is recorded as **passed**, **failed**, **skipped** (with the
-reason) or **not run**.
+reason) or **not run**, and labelled with the kind of evidence it is:
+**behaviour** (the command kept its own contract), **unchanged**, **sibling**,
+**independent** or **control**. Only independent results, and check 3, speak
+to correctness.
 
 ## Steps
 
@@ -84,7 +99,8 @@ reason) or **not run**.
    `2026-10-22-adf-consumer-verification.json`: exact artifacts, hosts,
    versions, commands and outcomes. File one bounded issue per defect or
    high-value fix, and say in the baseline whether the curriculum can move its
-   pin from 0.2.9 to 0.2.17.
+   pin from 0.2.9. That recommendation rests on check 3 and the independent
+   results, never on a match with an earlier output.
 6. **Decide the gate.** Propose which checks should run on every release,
    replacing or extending `smoke-package.sh`. That is a separate change, agreed
    before it is made.
