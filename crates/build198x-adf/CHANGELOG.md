@@ -11,7 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- *(adf)* generate named checksum fixtures
+- `mutate <disk.adf> boot-checksum|root-checksum -o <out.adf>` writes a disk
+  with one named checksum broken, for testing tools that should reject it. The
+  source must pass `verify`, the output must be a new path, and the result is
+  checked to fail at exactly that checksum before it is written. The receipt
+  (`--format json` for one line) gives the block, byte offset, old and new
+  checksum values, and the SHA-256 of both disks.
+  ([#97](https://github.com/build198x/build198x/pull/97))
 
 ## [0.2.14](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.13...build198x-adf-v0.2.14) - 2026-11-07
 
