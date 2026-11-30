@@ -1,0 +1,97 @@
+# Sign and notarise the macOS binaries (#116)
+
+The macOS release binaries are only ad-hoc signed, so Gatekeeper refuses to
+open a copy downloaded in a browser. Steve's paid Apple Developer Program
+membership, as Account Holder, can issue the Developer ID certificate that
+fixes this. cargo-dist 0.34.0 has no macOS signing (upstream
+axodotdev/cargo-dist#1121), so this is a custom step in our release workflow.
+
+## What changes for users
+
+- A macOS binary downloaded in a browser opens without a Gatekeeper prompt.
+  The first run checks Apple's notarisation service online: Apple can staple
+  a ticket to an app, `.dmg` or `.pkg`, but not to a bare command-line
+  binary inside a `.tar.xz`.
+- Homebrew and installer users notice nothing; they weren't blocked.
+- Windows is unchanged. SmartScreen needs a separate Windows certificate.
+
+## Where signing happens
+
+`scripts/source_lock.py build` wraps `dist build`, then records each
+archive's and executable's SHA-256 in a receipt that all five hosts verify
+before anything publishes (`decisions/producer-source-locks.md`). Signing goes
+**inside that wrapper**, on the two macOS targets only, after `dist build`
+and before the receipts are written:
+
+1. Unpack the archive `dist` made, sign the executable, and repack it with the
+   same member layout.
+2. Rewrite the archive's `.sha256` file.
+3. Let the existing code record the receipts, which now name the signed bytes
+   that ship.
+
+How it signs depends on the run:
+
+- **Release runs** (tag push or manual recovery): use the Developer ID
+  Application identity with the hardened runtime and a secure timestamp
+  (`codesign --options runtime --timestamp`), then submit to Apple with
+  `xcrun notarytool submit --wait` and fail the job unless Apple accepts.
+- **Pull-request runs**, which have no secrets: sign ad hoc (`codesign -s -`).
+  Every step except Apple's then runs on each PR (unpack, sign, repack,
+  re-hash, receipt, formula), so a broken pipeline fails before a release.
+
+The certificate goes into a temporary keychain made for the job and deleted
+afterwards. No secret reaches a log, a receipt or an artifact.
+
+## Checks
+
+- **The five-host verification job** gains, on both macOS hosts:
+  `codesign --verify --strict` on the extracted executable. On release runs it
+  also requires `spctl --assess --type execute` to accept it and the signing
+  authority to be our Developer ID; that only passes once notarisation has
+  succeeded. The control: an ad-hoc-signed binary must fail `spctl`.
+- **The Homebrew formula** must carry the signed archives' SHA-256. It's built
+  from the downloaded archives, but whether `dist` re-hashes them or trusts the
+  `.sha256` files isn't documented. The first PR run settles it, and a check
+  compares the formula's macOS checksums with the archives either way.
+- **The audit** (`audit-workflows.yml`) runs unchanged, and a release from this
+  change must still produce byte-identical outputs on every host.
+
+## Decision record
+
+`producer-source-locks.md` says receipts are "not … a cryptographic signer
+claim". Amend it in the same change: receipts bind the *signed* macOS archives
+and executables, and the Developer ID signature is a separate claim, checked
+by `codesign` and `spctl` on the macOS hosts. Releases before this one stay
+unsigned, and no claim is made for them.
+
+## What Steve sets up (one-off, only the Account Holder can)
+
+1. **Developer ID Application certificate.** In Certificates, Identifiers &
+   Profiles, add a *Developer ID Application* certificate (G2 Sub-CA), using
+   a certificate signing request from Keychain Access. Install it, then export
+   it with its private key as a `.p12` with a strong password.
+2. **App Store Connect API key** for notarisation. In App Store Connect →
+   Users and Access → Integrations → Team Keys, create a key with *Developer*
+   access. Download the `.p8` (it can be downloaded only once), and note its
+   Key ID and the Issuer ID.
+3. **GitHub secrets** on `build198x/build198x`:
+   `MACOS_CERTIFICATE_P12` (the `.p12`, base64), `MACOS_CERTIFICATE_PASSWORD`,
+   `APPLE_API_KEY_P8` (the `.p8`, base64), `APPLE_API_KEY_ID`,
+   `APPLE_API_ISSUER_ID`. The signing identity name and Team ID are read from
+   the certificate, so they need no secret.
+
+## Steps
+
+1. Amend the decision record and add the ad-hoc signing path to
+   `source_lock.py` and the generated workflow. Verify on a PR run: the macOS
+   archives are re-signed and re-hashed, receipts verify on all five hosts, the
+   formula carries the new checksums, and the `spctl` control fails as expected.
+2. Add the Developer ID and notarisation path behind the secrets. Verify on
+   the next release: the five-host check runs before anything publishes, so a
+   failed signature or notarisation stops the release. The job's `notarytool`
+   log must show "Accepted", and `spctl` must accept the binaries on both
+   macOS hosts.
+3. Download that release's macOS archive in a browser and confirm it opens
+   without a Gatekeeper prompt, then close #116.
+
+Step 1 needs no secrets; step 2 waits for Steve's setup.
