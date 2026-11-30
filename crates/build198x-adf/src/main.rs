@@ -1261,9 +1261,15 @@ fn top_usage() -> String {
 
 fn verb_usage(verb: &str) -> String {
     match verb {
-        "mutate" => "build198x-adf mutate <disk.adf> <boot-checksum|root-checksum> -o <out.adf> [--format text|json]\n\n\
-                     The source must pass verification. The output path must be new."
-            .to_owned(),
+        "mutate" => format!(
+            "build198x-adf mutate <disk.adf> <mutation> [--path <amiga-path>] -o <out.adf> [--format text|json]\n\n\
+             Mutations: {}\n\n\
+             A *-checksum mutation breaks only that checksum. The others change one\n\
+             structural field and repair the checksum, so only the structural check\n\
+             fails. bitmap-free needs --path. The source must pass verification and\n\
+             the output path must be new.",
+            fixture::names()
+        ),
         "create" => "build198x-adf create — build an ADF volume from files and directories\n\n\
              Usage:\n\
              \x20 build198x-adf create <out.adf> [options]\n\n\
