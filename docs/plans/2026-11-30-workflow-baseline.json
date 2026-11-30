@@ -1,0 +1,204 @@
+{
+  "schema": "build198x.workflow-audit.v1",
+  "date": "2026-11-30",
+  "plan": "docs/plans/2026-11-30-workflow-audit.md",
+  "inputs": {
+    "code_samples": "b8013a2e227afac58b256dceeec72a8b09aff053",
+    "asm198x": "0.0.78",
+    "sha256": {
+      "spectrum/storm.bin": "63c02176a4f97a32ce7c9cf775a919ed7f7729fe4027982100d8a0968fb0eb10",
+      "amiga/signal": "f6f7115978927f598021353be335fe058e61937169131691e226f4d910a4e021",
+      "spectrum/ref/meteor-storm.scr": "1325b44c95fab8934ad257c290170e4cfacda56118baf6b94d08cfb3c3514843",
+      "amiga/ref/signal.adf": "73572cd6fd8448f55a81d9439bb2b1074fdfaada23d7523fe811f646e30b7178"
+    }
+  },
+  "ci_runs": {
+    "0.2.17": {
+      "run": 46402565506,
+      "hosts": 5,
+      "outputs": 247,
+      "differing": 0,
+      "results": {
+        "behaviour": {
+          "passed": 125,
+          "failed": 20
+        },
+        "control": {
+          "passed": 20
+        },
+        "independent": {
+          "passed": 15
+        },
+        "sibling": {
+          "passed": 10
+        },
+        "unchanged": {
+          "passed": 10
+        }
+      },
+      "failed": "the four #107 refusal checks on each host"
+    },
+    "0.2.18": {
+      "run": 46405805523,
+      "hosts": 5,
+      "outputs": 247,
+      "differing": 0,
+      "results": {
+        "behaviour": {
+          "passed": 145
+        },
+        "control": {
+          "passed": 20
+        },
+        "independent": {
+          "passed": 15
+        },
+        "sibling": {
+          "passed": 10
+        },
+        "unchanged": {
+          "passed": 10
+        }
+      }
+    }
+  },
+  "on_machine": {
+    "outputs_from": "run 46405805523, report-aarch64-apple-darwin (identical on every host)",
+    "spectrum_tape": {
+      "reader": "MAME 0.289, spectrum, official 48K ROM (SHA-1 5ea7c2b8)",
+      "authored": {
+        "err_nr": "ff",
+        "screen": "match",
+        "code": "match"
+      },
+      "generated": {
+        "err_nr": "ff",
+        "screen": "match",
+        "code": "match"
+      },
+      "controls": {
+        "parity byte flipped": {
+          "err_nr": "1a"
+        },
+        "CODE byte changed": {
+          "code": "differs"
+        }
+      }
+    },
+    "amiga_disk": {
+      "xdftool": {
+        "files": [
+          "s/startup-sequence",
+          "signal"
+        ],
+        "signal_bytes": "match",
+        "bitmap_used_blocks": 15,
+        "rejects": [
+          "root checksum",
+          "bitmap checksum",
+          "data checksum"
+        ],
+        "does_not_check": [
+          "boot checksum",
+          "allocated-but-free",
+          "OFS next link"
+        ]
+      },
+      "kickstart_boot": {
+        "rom": "Kickstart 1.3 315093-02 (SHA-1 891e9a54)",
+        "emulator": "Emu198x 0.48.5",
+        "frames": 1500,
+        "code_hunk_at": "0x0178d0",
+        "relocations": 65,
+        "relocation_deltas": {
+          "0": "0x178d0",
+          "1": "0x186d8"
+        },
+        "pc_samples_inside": "10/10",
+        "instruction_bytes": "match",
+        "differing_bytes": "20, all in Signal's data at the end of its code section"
+      }
+    },
+    "basic": {
+      "rom_tables": {
+        "programs": 241,
+        "matched": 241,
+        "roms": {
+          "spectrum": "48K ROM SHA-1 5ea7c2b8",
+          "c64": "BASIC 901226-01 SHA-1 79015323"
+        }
+      },
+      "rom_list": {
+        "sinclair-zx-spectrum": {
+          "programs": 35,
+          "ROM LIST matches source": 35,
+          "ROM LIST matches basic_rom.py": 35,
+          "no capture": 0,
+          "current-line marker seen": 0
+        },
+        "commodore-c64": {
+          "programs": 44,
+          "ROM LIST matches source": 44,
+          "ROM LIST matches basic_rom.py": 44,
+          "no capture": 0,
+          "current-line marker seen": 0
+        }
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": 1,
+      "summary": "writers could replace their own input",
+      "status": "fixed in 0.2.18",
+      "refs": [
+        "#107",
+        "#108"
+      ]
+    },
+    {
+      "id": 2,
+      "summary": "release runs for the two tags cancelled each other's package checks",
+      "status": "fixed, unexercised",
+      "refs": [
+        "#105"
+      ]
+    },
+    {
+      "id": 3,
+      "summary": "adf replaces an existing disk without --force",
+      "status": "needs a decision",
+      "refs": [
+        "#113"
+      ]
+    },
+    {
+      "id": 4,
+      "summary": "inconsistent exit codes for the same failure",
+      "status": "issue",
+      "refs": [
+        "#114"
+      ]
+    },
+    {
+      "id": 5,
+      "summary": "install docs: Latest badge on the ADF release, installers only in release notes, no Windows guidance",
+      "status": "issue",
+      "refs": [
+        "#115"
+      ]
+    },
+    {
+      "id": 6,
+      "summary": "macOS binaries ad-hoc signed only; Gatekeeper blocks browser downloads",
+      "status": "needs a decision",
+      "refs": [
+        "#116"
+      ]
+    }
+  ],
+  "curriculum_pin": {
+    "from": "0.2.9",
+    "recommend": "0.2.18"
+  }
+}

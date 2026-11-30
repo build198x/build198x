@@ -1,0 +1,76 @@
+[
+ {
+  "action": "run_frames",
+  "frames": 1500
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "run_frames",
+  "frames": 7
+ },
+ {
+  "action": "query_cpu"
+ },
+ {
+  "action": "save_screenshot",
+  "path": "signal-boot.png"
+ }
+]
