@@ -41,7 +41,7 @@ a measurement differs, the test records the measured set and the PR says why.
 | Directory | `header-checksum --path P` | flip P's header checksum | header checksum | Checksum(header) |
 | Directory | `hash-chain-loop --path P` | P's hash-chain link points at P | directory cycle | Cycle(directory) — measured; `check` keeps one visited set, so any revisit is a directory cycle |
 | Directory | `hash-chain-range --path P` | P's hash-chain link points past the disk | block pointer out of range | BlockOutOfRange(hash chain) |
-| OFS data | `data-checksum --path P` | flip first data block's checksum | OFS data-block checksum | Checksum(data) |
+| OFS data | `data-checksum --path P` | flip first data block's checksum | OFS data-block checksum | Checksum(data) twice — measured; `check` reads each data checksum from the pointer table and again along the chain |
 | OFS data | `data-owner --path P` | first data block names the wrong header | filesystem structure | InvalidField(header key) |
 | OFS data | `data-sequence --path P` | first data block's sequence number off by one | filesystem structure | InvalidField(sequence) |
 | OFS data | `data-next --path P` | first data block's next pointer cut to 0 | filesystem structure | DataChainMismatch, ShortFile |

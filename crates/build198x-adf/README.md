@@ -90,6 +90,10 @@ tools that should reject it.
 | `header-checksum --path P` | P's header block checksum | header checksum |
 | `hash-chain-loop --path P` | P's hash-chain link points back at P | directory cycle |
 | `hash-chain-range --path P` | P's hash-chain link points past the end of the disk | block pointer out of range |
+| `data-checksum --path P` | checksum of P's first OFS data block | OFS data-block checksum |
+| `data-owner --path P` | P's first data block names the root as its owner | filesystem structure |
+| `data-sequence --path P` | P's first data block's sequence number off by one | filesystem structure |
+| `data-next --path P` | P's first data block's next-block link cut | filesystem structure |
 
 A `*-checksum` mutation flips the low bit of that checksum and keeps every
 other byte. The other mutations change one field and repair the checksum of
@@ -99,7 +103,9 @@ exact problem.
 The source must pass `verify`. Before writing, the tool confirms the result
 fails `verify` with the reason above and `check` with only the intended
 problem. The hash-chain mutations need P to be the last entry in its chain,
-because changing a non-zero link would also lose the entries after it. Give
+because changing a non-zero link would also lose the entries after it. The
+`data-*` mutations need an OFS disk (FFS data blocks have no header) and a
+file with data; `data-next` needs at least two data blocks. Give
 each fixture a new destination path. The source and any
 existing destination are kept intact.
 
