@@ -9,9 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.0](https://github.com/build198x/build198x/compare/build198x-v0.2.18...build198x-v0.3.0) - 2026-11-30
 
-### Added
+### Changed
 
-- *(adf)* [**breaking**] refuse to replace an existing disk without --force
+- **Breaking:** `adf master` and `adf create` no longer replaces an existing disk on its own.
+  Building over one now needs `--force`; without it the command exits 5 and
+  leaves the disk untouched, as `image` and `tape` already did. An input is
+  never replaced, even with `--force`.
+
+  To keep rebuilding in place, delete the old disk first (a Makefile rule can
+  start with `rm -f $@`), or pass `--force`. Older releases reject `--force`
+  as an unknown flag, so `rm -f` is the choice for files shared across
+  versions. ([#113](https://github.com/build198x/build198x/issues/113))
 
 ## [0.2.18](https://github.com/build198x/build198x/compare/build198x-v0.2.17...build198x-v0.2.18) - 2026-11-30
 
