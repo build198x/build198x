@@ -11,7 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- refuse an output path that is also an input
+- No command replaces its own input any more. Before, `adf game -o game`
+  turned the executable into a disk, `adf create` could overwrite a file it
+  was adding, `image art.png -o art.png --force` replaced the source picture,
+  and `basic` replaced a listing named with the output's extension, all
+  exiting 0. Each now refuses, with its usual failure exit code, and writes
+  nothing. `--force` still replaces an existing output, never an input.
+  `tape`, `plus3` and `adf extract` already refused this.
+  ([#107](https://github.com/build198x/build198x/issues/107))
 
 ## [0.2.17](https://github.com/build198x/build198x/compare/build198x-v0.2.16...build198x-v0.2.17) - 2026-11-30
 
