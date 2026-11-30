@@ -448,8 +448,8 @@ def failure_handling(au: Audit) -> None:
         "none",
     ]
 
-    # An existing output: image and tape refuse without --force; basic and adf
-    # document or practise replacing it, which is recorded, not judged.
+    # An existing output: image, tape and adf refuse without --force (#113);
+    # basic documents that it replaces one, so a Makefile can rebuild in place.
     (o / "existing.tap").write_bytes(b"keep")
     refuses(
         "failure.tape refuses an existing output",
@@ -464,6 +464,17 @@ def failure_handling(au: Audit) -> None:
         o / "existing.scr",
         {5},
     )
+
+    for name, tool in (("adf", [au.b, "adf"]), ("build198x-adf", [au.adf, "master"])):
+        disk = o / f"existing-{name}.adf"
+        disk.write_bytes(b"keep")
+        refuses(
+            f"failure.{name} refuses an existing disk",
+            tool + [str(exe), "-o", str(disk)],
+            disk,
+            {5},
+            None,
+        )
 
     # An output that is also an input: refused, even with --force (#107).
     shutil.copyfile(sp / "storm.bin", o / "code.tap")
