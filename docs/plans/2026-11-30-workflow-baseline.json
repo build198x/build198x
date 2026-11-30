@@ -143,6 +143,24 @@
           "no capture": 0,
           "current-line marker seen": 0
         }
+      },
+      "rom_load": {
+        "spectrum": {
+          "programs": 178,
+          "loaded_and_identical": 178,
+          "loader": "48K ROM tape loader in MAME, released auto-running tapes"
+        },
+        "c64": {
+          "programs": 63,
+          "loaded_and_identical": 63,
+          "loader": "KERNAL LOAD\"\u2026\",8,1 with 1541 drive ROMs in MAME; D64 written by VICE c1541"
+        },
+        "controls": {
+          "spectrum byte changed, parity stale": "err_nr 1a",
+          "spectrum byte changed, parity fixed": "bytes differ",
+          "c64 load address $0800": "caught"
+        },
+        "retried_after_typing_glitches": 2
       }
     }
   },

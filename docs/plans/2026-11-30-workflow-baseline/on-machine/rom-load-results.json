@@ -1,0 +1,12 @@
+{
+  "sinclair-zx-spectrum": {
+    "programs": 178,
+    "loaded and identical": 178,
+    "problems": []
+  },
+  "commodore-c64": {
+    "programs": 63,
+    "loaded and identical": 63,
+    "problems": []
+  }
+}

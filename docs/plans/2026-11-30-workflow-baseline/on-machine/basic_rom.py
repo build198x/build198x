@@ -14,6 +14,7 @@ Usage: basic_rom.py SPECTRUM_ROM C64_BASIC_ROM CORPUS_DIR BUILT_DIR
 
 import json
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 
@@ -48,22 +49,22 @@ def tap_program(tap: bytes) -> bytes:
     """The data block that follows a Program header."""
     at, blocks = 0, []
     while at < len(tap):
-        size = int.from_bytes(tap[at:at + 2], "little")
-        blocks.append(tap[at + 2:at + 2 + size])
+        size = int.from_bytes(tap[at : at + 2], "little")
+        blocks.append(tap[at + 2 : at + 2 + size])
         at += 2 + size
-    for header, data in zip(blocks, blocks[1:]):
+    for header, data in pairwise(blocks):
         if header[0] == 0 and header[1] == 0 and data[0] == 0xFF:
             length = int.from_bytes(header[12:14], "little")
-            return data[1:1 + length]
+            return data[1 : 1 + length]
     raise ValueError("no Program block")
 
 
 def spectrum_list(program: bytes, tokens: dict[int, str]) -> list[str]:
     lines, at = [], 0
     while at + 4 <= len(program):
-        number = int.from_bytes(program[at:at + 2], "big")
-        length = int.from_bytes(program[at + 2:at + 4], "little")
-        body = program[at + 4:at + 4 + length]
+        number = int.from_bytes(program[at : at + 2], "big")
+        length = int.from_bytes(program[at + 2 : at + 4], "little")
+        body = program[at + 4 : at + 4 + length]
         at += 4 + length
         out = f"{number:4d}"
         suppress = False  # FLAGS bit 0: was the last character a space?
@@ -103,10 +104,10 @@ def spectrum_list(program: bytes, tokens: dict[int, str]) -> list[str]:
 def c64_list(prg: bytes, tokens: dict[int, str]) -> list[str]:
     lines, at = [], 2  # skip the load address
     while at + 4 <= len(prg):
-        link = int.from_bytes(prg[at:at + 2], "little")
+        link = int.from_bytes(prg[at : at + 2], "little")
         if link == 0:
             break
-        number = int.from_bytes(prg[at + 2:at + 4], "little")
+        number = int.from_bytes(prg[at + 2 : at + 4], "little")
         at += 4
         out, quoted = f"{number} ", False
         while prg[at] != 0:
@@ -135,21 +136,46 @@ def main() -> int:
             results["missing"].append(unit["output"])
             continue
         data = out.read_bytes()
-        listed = (spectrum_list(tap_program(data), spectrum) if unit["machine"] == "sinclair-zx-spectrum"
-                  else c64_list(data, c64))
-        source = [l.rstrip("\n") for l in (corpus_dir / "src" / unit["source"]).read_text().splitlines() if l.strip()]
+        listed = (
+            spectrum_list(tap_program(data), spectrum)
+            if unit["machine"] == "sinclair-zx-spectrum"
+            else c64_list(data, c64)
+        )
+        source = [
+            l.rstrip("\n")
+            for l in (corpus_dir / "src" / unit["source"]).read_text().splitlines()
+            if l.strip()
+        ]
         # A trailing space after a line's last keyword is invisible on screen.
         listed = [line.rstrip(" ") for line in listed]
         if listed == source:
             results["matched"] += 1
         else:
-            first = next((i for i, (a, b) in enumerate(zip(listed, source)) if a != b), min(len(listed), len(source)))
-            results["differ"].append({"unit": unit["output"], "line": first,
-                                      "listed": listed[first] if first < len(listed) else None,
-                                      "source": source[first] if first < len(source) else None})
-    print(json.dumps({"tokens": {"spectrum": [spectrum[0xA5], spectrum[0xFF]], "c64": [c64[0x80], c64[0xCB]]},
-                      "matched": results["matched"], "differ": len(results["differ"]),
-                      "missing": len(results["missing"])}))
+            first = next(
+                (i for i, (a, b) in enumerate(zip(listed, source)) if a != b),
+                min(len(listed), len(source)),
+            )
+            results["differ"].append(
+                {
+                    "unit": unit["output"],
+                    "line": first,
+                    "listed": listed[first] if first < len(listed) else None,
+                    "source": source[first] if first < len(source) else None,
+                }
+            )
+    print(
+        json.dumps(
+            {
+                "tokens": {
+                    "spectrum": [spectrum[0xA5], spectrum[0xFF]],
+                    "c64": [c64[0x80], c64[0xCB]],
+                },
+                "matched": results["matched"],
+                "differ": len(results["differ"]),
+                "missing": len(results["missing"]),
+            }
+        )
+    )
     for d in results["differ"][:15]:
         print(json.dumps(d))
     Path("basic_rom_results.json").write_text(json.dumps(results, indent=2))
