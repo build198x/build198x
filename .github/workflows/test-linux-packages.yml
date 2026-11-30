@@ -41,8 +41,11 @@ on:
         required: true
         type: string
 
+# A newer push to the same branch or PR supersedes an older check. A release
+# never does: build198x and build198x-adf tag the same commit, so keying a
+# release on its source commit let one tag's run cancel the other's.
 concurrency:
-  group: candidate-packages-${{ github.workflow }}-${{ inputs.source_ref || github.ref }}
+  group: candidate-packages-${{ github.workflow }}-${{ inputs.source_ref != '' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
