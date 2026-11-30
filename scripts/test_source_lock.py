@@ -481,7 +481,9 @@ class WorkflowTests(unittest.TestCase):
             text = (ROOT / path).read_text()
             block = text.split(f"      - name: {step}\n")[1].split("        run: |")[0]
             return dict(
-                re.findall(r"^          ([A-Z0-9_]+): \$\{\{ (.*) \}\}$", block, re.MULTILINE)
+                re.findall(
+                    r"^          ([A-Z0-9_]+): \$\{\{ (.*) \}\}$", block, re.MULTILINE
+                )
             )
 
         def evaluate(expression: str, context: dict[str, Any]) -> Any:
@@ -700,6 +702,28 @@ class SigningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "formula SHA-256 differs"):
             check_formulae(plan, target, dist)
         write(real, stale)
+        with self.assertRaisesRegex(ValueError, "sha256.sum differs"):
+            check_formulae(plan, target, dist)
+
+    def test_windows_needs_sums_but_no_formula_entry(self) -> None:
+        # Homebrew has no Windows build, so dist's formulae never name the zip.
+        target = TARGETS[4]
+        dist = self.root / "windows"
+        plan = plan_for(target)
+        write_archives(dist, target, plan)
+        for name in PACKAGES:
+            (dist / f"{name}.rb").write_text(
+                f'class Fixture < Formula\n  url "https://example.invalid/{name}-{TARGETS[2]}.tar.xz"\n'
+                f'  sha256 "{"0" * 64}"\nend\n'
+            )
+        real = {a: sha((dist / a).read_bytes()) for a in plan["artifacts"]}
+        (dist / "sha256.sum").write_text(
+            "".join(f"{value}  {archive}\n" for archive, value in real.items())
+        )
+        check_formulae(plan, target, dist)
+        (dist / "sha256.sum").write_text(
+            "".join(f"{'0' * 64}  {archive}\n" for archive in real)
+        )
         with self.assertRaisesRegex(ValueError, "sha256.sum differs"):
             check_formulae(plan, target, dist)
 

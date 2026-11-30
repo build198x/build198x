@@ -501,7 +501,8 @@ def check_signature(executable: bytes, mode: str) -> None:
 
 
 def check_formulae(plan: dict[str, Any], target: str, dist: Path) -> None:
-    """The Homebrew formulae and sha256.sum must name each archive's real SHA-256."""
+    """sha256.sum must name each archive's real SHA-256, and so must the Homebrew
+    formula for every target Homebrew installs (macOS and Linux, not Windows)."""
     sums = [
         line for line in (dist / "sha256.sum").read_text().splitlines() if line.split()
     ]
@@ -513,6 +514,8 @@ def check_formulae(plan: dict[str, Any], target: str, dist: Path) -> None:
             if line.split()[-1].lstrip("*") == spec["archive"]
         ]
         require(listed == [actual], f"sha256.sum differs for {spec['archive']}")
+        if target.endswith("msvc"):
+            continue
         formula = (dist / f"{spec['package']}.rb").read_text().splitlines()
         urls = [
             i
