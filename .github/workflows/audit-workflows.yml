@@ -1,0 +1,147 @@
+name: Audit workflows
+
+# The #65 audit (docs/plans/2026-11-30-workflow-audit.md): install a published
+# release on every packaged host, run three curriculum workflows with the same
+# assembled inputs, and compare. Manual only; it is not a release gate.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Published version to audit, without the v (both tools)
+        required: true
+        default: 0.2.17
+      code_samples_ref:
+        description: code198x/code-samples commit the inputs come from
+        required: true
+        default: b8013a2e227afac58b256dceeec72a8b09aff053
+      asm198x:
+        description: Asm198x version that assembles the inputs once
+        required: true
+        default: 0.0.78
+
+concurrency:
+  group: audit-workflows-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  inputs:
+    name: Assemble inputs
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASM198X: ${{ inputs.asm198x }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: code198x/code-samples
+          ref: ${{ inputs.code_samples_ref }}
+          path: code-samples
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install Asm198x ${{ inputs.asm198x }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/asm" && cd "$RUNNER_TEMP/asm"
+          archive=asm198x-x86_64-unknown-linux-gnu.tar.xz
+          gh release download "asm198x-v${ASM198X}" -R asm198x/asm198x -p "$archive" -p "$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          tar xf "$archive"
+          echo "ASM=$(find "$PWD" -type f -name asm198x -perm -u+x | head -1)" >> "$GITHUB_ENV"
+      - name: Prepare inputs
+        run: python scripts/audit/prepare_inputs.py --code-samples code-samples --asm "$ASM" --out audit-inputs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: audit-inputs
+          path: audit-inputs
+          if-no-files-found: error
+
+  host:
+    name: Run on ${{ matrix.target }}
+    needs: inputs
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, archive: tar.xz }
+          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, archive: tar.xz }
+          - { runner: macos-latest, target: aarch64-apple-darwin, archive: tar.xz }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, archive: tar.xz }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
+      TARGET: ${{ matrix.target }}
+      ARCHIVE: ${{ matrix.archive }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: audit-inputs
+          path: audit-inputs
+      # The Releases-page route the README gives for every host: download the
+      # archive, check its published SHA-256, unpack it.
+      - name: Install the published ${{ inputs.release }} archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/release"
+          for package in build198x build198x-adf; do
+            archive="$package-$TARGET.$ARCHIVE"
+            gh release download "$package-v$RELEASE" -R build198x/build198x -p "$archive" -p "$archive.sha256"
+            sha256sum -c "$archive.sha256"
+            # Python unpacks both .tar.xz and .zip; Git Bash's tar on Windows cannot read a zip.
+            python -c 'import shutil, sys; shutil.unpack_archive(sys.argv[1], sys.argv[2])' "$archive" "$package"
+            find "$package" -type f \( -name "$package" -o -name "$package.exe" \) -exec cp {} "$RUNNER_TEMP/tools/" \;
+          done
+          ls -l "$RUNNER_TEMP/tools"
+      - name: Run the workflows
+        shell: bash
+        run: python scripts/audit/run_workflows.py --tools "$RUNNER_TEMP/tools" --inputs audit-inputs --out "report-$TARGET" --target "$TARGET"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ matrix.target }}
+          path: report-${{ matrix.target }}
+          if-no-files-found: error
+
+  compare:
+    name: Compare hosts
+    needs: host
+    if: always() && needs.host.result != 'skipped'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          path: reports
+      - name: Compare
+        run: python scripts/audit/compare.py --reports reports --out baseline
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: audit-baseline
+          path: baseline

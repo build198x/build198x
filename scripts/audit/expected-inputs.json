@@ -1,0 +1,10 @@
+{
+  "code_samples_commit": "b8013a2e",
+  "asm198x": "0.0.78",
+  "sha256": {
+    "spectrum/storm.bin": "63c02176a4f97a32ce7c9cf775a919ed7f7729fe4027982100d8a0968fb0eb10",
+    "amiga/signal": "f6f7115978927f598021353be335fe058e61937169131691e226f4d910a4e021",
+    "spectrum/ref/meteor-storm.scr": "1325b44c95fab8934ad257c290170e4cfacda56118baf6b94d08cfb3c3514843",
+    "amiga/ref/signal.adf": "73572cd6fd8448f55a81d9439bb2b1074fdfaada23d7523fe811f646e30b7178"
+  }
+}
