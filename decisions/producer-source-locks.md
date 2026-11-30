@@ -20,7 +20,7 @@ No release is implicitly authorised by this decision.
 
 This narrowly overrides the direct `dist generate` CI maintenance instruction in
 umbrella `decisions/project-skeleton-standard.md` and the former Cargo.toml comment.
-Use `python scripts/generate_release_workflow.py` (or `--check`). cargo-dist 0.32.0
+Use `python scripts/generate_release_workflow.py` (or `--check`). cargo-dist 0.32.0–0.34.0
 allows skipped custom jobs to reach hosting; the checked wrapper preserves its
 full output, makes the package job wait for global artifacts, requires its success
 at hosting, wraps local packaging and uploads receipts. It rejects changed template

@@ -86,7 +86,7 @@ jobs:
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -245,7 +245,7 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
-    uses: ./.github/workflows/test-linux-packages.yml
+    uses: $/.github/workflows/test-linux-packages.yml
     with:
       source_ref: ${{ needs.plan.outputs.source }}
       plan: ${{ needs.plan.outputs.val }}
@@ -324,7 +324,7 @@ jobs:
       - plan
       - host
     if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
-    uses: ./.github/workflows/publish-homebrew.yml
+    uses: $/.github/workflows/publish-homebrew.yml
     with:
       plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
@@ -356,7 +356,7 @@ jobs:
     needs:
       - plan
       - announce
-    uses: ./.github/workflows/notify-discord.yml
+    uses: $/.github/workflows/notify-discord.yml
     with:
       release_tag: ${{ needs.plan.outputs.tag }}
       plan: ${{ needs.plan.outputs.val }}
