@@ -11,7 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- refuse an output path that is also an input
+- `master` and `create` no longer replace their own input. Before,
+  `build198x-adf master game -o game` turned the executable into a disk, and
+  `create notes.txt --add notes.txt` did the same to the added file, both
+  exiting 0. Giving an input's path as the output, by any spelling or through
+  a symlink, is now refused with exit 1 and nothing is written.
+  ([#107](https://github.com/build198x/build198x/issues/107))
 
 ## [0.2.17](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.16...build198x-adf-v0.2.17) - 2026-11-30
 
