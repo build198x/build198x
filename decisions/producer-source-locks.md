@@ -11,6 +11,17 @@ archive/extracted-executable hashes. Empty plans, omitted packages, stale receip
 and missing/changed identities fail. This is source-lock evidence, not a compiled
 per-binary dependency/features graph or a cryptographic signer claim.
 
+**Amended 2026-11-30 (#116):** macOS executables are re-signed inside the
+packaging wrapper, after `dist build` and before receipts are written, so a
+receipt binds the *signed* archive and executable that ship. Receipts are
+schema 2 and record `executable_signature`: `adhoc` or `developer-id` on macOS,
+`none` elsewhere. The receipt itself stays unsigned. The signature is a
+separate claim, checked on the macOS hosts: `codesign --verify --strict` must
+pass, and Gatekeeper (`spctl`) must accept a Developer ID signature and reject
+an ad-hoc one. Re-signing updates the archive's `.sha256` and the manifest's
+checksum, because dist builds the Homebrew formula and `sha256.sum` from the
+manifest; release verification requires both to name the signed archives.
+
 Before hosting, the existing reusable package job independently verifies every
 selected receipt on all five native hosts. Existing Homebrew install, checksum
 rejection and native-output smoke tests remain required on both Linux hosts.

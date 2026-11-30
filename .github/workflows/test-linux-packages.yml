@@ -127,7 +127,9 @@ jobs:
         run: printf '%s\n' "$RELEASE_PLAN" > target/package-test-manifest.json
       - name: Verify every selected package receipt against actual bytes
         shell: bash
-        run: python scripts/source_lock.py verify "$PACKAGE_TARGET" target/package-test-manifest.json target/distrib --output "$RUNNER_TEMP/source-lock-report.json"
+        # A release builds its formulae after signing, so they must name the
+        # signed archives; a candidate run builds them first, so it skips this.
+        run: python scripts/source_lock.py verify "$PACKAGE_TARGET" target/package-test-manifest.json target/distrib --output "$RUNNER_TEMP/source-lock-report.json" ${RELEASE_PLAN:+--check-formulae}
       - name: Retain source-lock verification
         if: always()
         uses: actions/upload-artifact@v7
