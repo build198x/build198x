@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** `master` and `create` no longer replaces an existing disk on its own.
+- **Breaking:** `master` and `create` no longer replace an existing disk on their own.
   Building over one now needs `--force`; without it the command exits 5 and
   leaves the disk untouched, as `image` and `tape` already did. An input is
   never replaced, even with `--force`.
