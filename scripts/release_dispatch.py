@@ -49,8 +49,8 @@ REPLACEMENTS = [
         1,
     ),
     (
-        "uses: ./.github/workflows/test-linux-packages.yml\n    with:\n",
-        "uses: ./.github/workflows/test-linux-packages.yml\n    with:\n      source_ref: ${{ needs.plan.outputs.source }}\n",
+        "uses: $/.github/workflows/test-linux-packages.yml\n    with:\n",
+        "uses: $/.github/workflows/test-linux-packages.yml\n    with:\n      source_ref: ${{ needs.plan.outputs.source }}\n",
         1,
     ),
     (
@@ -59,8 +59,8 @@ REPLACEMENTS = [
         1,
     ),
     (
-        "uses: ./.github/workflows/notify-discord.yml\n    with:\n",
-        "uses: ./.github/workflows/notify-discord.yml\n    with:\n      release_tag: ${{ needs.plan.outputs.tag }}\n",
+        "uses: $/.github/workflows/notify-discord.yml\n    with:\n",
+        "uses: $/.github/workflows/notify-discord.yml\n    with:\n      release_tag: ${{ needs.plan.outputs.tag }}\n",
         1,
     ),
 ]

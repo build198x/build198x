@@ -50,7 +50,7 @@ codegen-units = 1
 # GitHub Release. Regenerate with `python scripts/generate_release_workflow.py` after
 # editing this section. Library crates have no binary, so dist ignores them.
 [workspace.metadata.dist]
-cargo-dist-version = "0.32.0"
+cargo-dist-version = "0.34.0"
 ci = "github"
 # shell/powershell need no infrastructure beyond the GitHub Release the
 # archives already ship to. homebrew publishes a formula to `tap` below, which

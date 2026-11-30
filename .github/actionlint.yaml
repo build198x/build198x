@@ -9,8 +9,15 @@ paths:
   # $GITHUB_OUTPUT, and a sed for a suffix. Rewriting them would make the next
   # regeneration harder to review, so they stay as dist ships them, as in
   # emu198x's .github/actionlint.yaml.
+  #
+  # Since 0.33.0, dist calls this repository's own reusable workflows with
+  # GitHub's `$/` self-repository syntax rather than `./`. GitHub resolves both
+  # to the commit that is running. actionlint 1.7.12 predates the syntax and
+  # rejects it (rhysd/actionlint#711). Only that format finding is accepted,
+  # and only for calls into this repository's .github/workflows/.
   .github/workflows/build198x-release.yml:
     ignore:
       - 'SC2086:'
       - 'SC2129:'
       - 'SC2001:'
+      - 'reusable workflow call "\$/\.github/workflows/[a-z0-9-]+\.yml" at "uses" is not following the format'
