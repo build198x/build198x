@@ -31,6 +31,16 @@ on:
       - 'CHANGELOG.md'
       - 'crates/**'
   workflow_dispatch:
+    inputs:
+      macos_signing:
+        description: >-
+          Sign the macOS packages ad hoc, or with the Developer ID and notarise
+          them, as a release does
+        type: choice
+        options:
+          - adhoc
+          - developer-id
+        default: adhoc
   workflow_call:
     inputs:
       source_ref:
@@ -111,6 +121,15 @@ jobs:
       - name: Build packages for this native runner
         if: inputs.plan == ''
         shell: bash
+        # Only a manual run that asks for it hands the macOS build the
+        # Developer ID credentials; pull requests and main never do.
+        env:
+          BUILD198X_MACOS_SIGNING: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && 'developer-id' || 'adhoc' }}
+          MACOS_CERTIFICATE_P12: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && inputs.macos_signing == 'developer-id' && secrets.APPLE_API_ISSUER_ID || '' }}
         run: |
           set -euo pipefail
           python scripts/source_lock.py build "$PACKAGE_TARGET" target/package-test-manifest.json target/distrib -- dist build --artifacts=all --target "$PACKAGE_TARGET" --output-format=json

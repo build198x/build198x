@@ -166,6 +166,13 @@ jobs:
         run: |
           ${{ matrix.packages_install }}
       - name: Build artifacts
+        env:
+          BUILD198X_MACOS_SIGNING: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && 'developer-id' || 'adhoc' }}
+          MACOS_CERTIFICATE_P12: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && needs.plan.outputs.publishing == 'true' && secrets.APPLE_API_ISSUER_ID || '' }}
         run: |
           # Actually do builds and make zips and whatnot
           python scripts/source_lock.py build "${{ join(matrix.targets, ',') }}" dist-manifest.json target/distrib -- dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }}

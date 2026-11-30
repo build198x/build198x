@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import contextlib
 import copy
 import hashlib
 import io
@@ -11,13 +13,14 @@ import json
 import os
 import platform
 import re
+import secrets
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +33,19 @@ TARGETS = (
 )
 PACKAGES = ("build198x", "build198x-adf")
 RECEIPT_SCHEMA = 2
-# How a macOS executable is signed. Release runs will use "developer-id"
-# (docs/plans/2026-11-30-macos-signing.md, step 2); until then every macOS
-# package is re-signed ad hoc, which exercises the whole repack path.
+# How a macOS executable is signed: "developer-id" (signed and notarised) on
+# release runs, "adhoc" everywhere else, which exercises the same repack path.
 MACOS_SIGNING = ("adhoc", "developer-id")
+# Developer ID credentials. Only the signing step reads them; the packaging
+# command, and every build script it compiles and runs, never sees them.
+SIGNING_SECRETS = (
+    "MACOS_CERTIFICATE_P12",
+    "MACOS_CERTIFICATE_PASSWORD",
+    "APPLE_API_KEY_P8",
+    "APPLE_API_KEY_ID",
+    "APPLE_API_ISSUER_ID",
+)
+NOTARISED = "source=Notarized Developer ID"
 
 
 def require(condition: bool, reason: str) -> None:
@@ -186,21 +198,204 @@ def signing_mode(target: str, env: dict[str, str]) -> str:
         return "none"
     mode = env.get("BUILD198X_MACOS_SIGNING", "adhoc")
     require(mode in MACOS_SIGNING, "unknown macOS signing mode")
-    require(mode == "adhoc", "Developer ID signing is not set up yet")
+    if mode == "developer-id":
+        for name in SIGNING_SECRETS:
+            require(bool(env.get(name, "").strip()), f"missing signing secret {name}")
     return mode
 
 
+def tool(argv: list[str], what: str, timeout: int = 120) -> str:
+    """Run an Apple tool. A failure names the step and the tool's own output,
+    never the command line, which can carry a password."""
+    try:
+        done = subprocess.run(argv, capture_output=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{what} timed out") from None
+    output = (done.stdout + done.stderr).decode(errors="replace").strip()
+    require(done.returncode == 0, f"{what} failed: {output[-2000:]}")
+    return done.stdout.decode(errors="replace")
+
+
 def codesign(path: Path, mode: str) -> None:
-    require(mode == "adhoc", "Developer ID signing is not set up yet")
-    subprocess.run(
-        ["codesign", "--force", "--sign", "-", str(path)],
-        check=True,
-        capture_output=True,
-        timeout=120,
-    )
+    require(mode == "adhoc", "Developer ID signing needs its keychain")
+    tool(["codesign", "--force", "--sign", "-", str(path)], "ad-hoc signing")
 
 
 Signer = Callable[[Path, str], None]
+
+
+@contextlib.contextmanager
+def developer_id(env: dict[str, str]) -> Iterator[Signer]:
+    """Yield a signer that signs with the Developer ID Application identity
+    (hardened runtime, secure timestamp) and notarises the result. The identity
+    lives in a keychain made for this run and deleted afterwards."""
+    with tempfile.TemporaryDirectory(prefix="build198x-identity-") as scratch:
+        folder = Path(scratch)
+        certificate = folder / "identity.p12"
+        certificate.write_bytes(base64.b64decode(env["MACOS_CERTIFICATE_P12"]))
+        api_key = folder / "notary.p8"
+        api_key.write_bytes(base64.b64decode(env["APPLE_API_KEY_P8"]))
+        keychain = folder / "signing.keychain-db"
+        password = secrets.token_urlsafe(32)
+        searched = [
+            line.strip().strip('"')
+            for line in tool(
+                ["security", "list-keychains", "-d", "user"], "reading keychains"
+            ).splitlines()
+            if line.strip()
+        ]
+        tool(
+            ["security", "create-keychain", "-p", password, str(keychain)],
+            "creating the signing keychain",
+        )
+        try:
+            tool(
+                ["security", "set-keychain-settings", "-lut", "7200", str(keychain)],
+                "setting the keychain timeout",
+            )
+            tool(
+                ["security", "unlock-keychain", "-p", password, str(keychain)],
+                "unlocking the signing keychain",
+            )
+            tool(
+                [
+                    "security",
+                    "import",
+                    str(certificate),
+                    "-k",
+                    str(keychain),
+                    "-f",
+                    "pkcs12",
+                    "-P",
+                    env["MACOS_CERTIFICATE_PASSWORD"],
+                    "-T",
+                    "/usr/bin/codesign",
+                ],
+                "importing the Developer ID certificate",
+            )
+            tool(
+                [
+                    "security",
+                    "set-key-partition-list",
+                    "-S",
+                    "apple-tool:,apple:",
+                    "-s",
+                    "-k",
+                    password,
+                    str(keychain),
+                ],
+                "allowing codesign to use the key",
+            )
+            # codesign completes the certificate chain from the search list.
+            tool(
+                [
+                    "security",
+                    "list-keychains",
+                    "-d",
+                    "user",
+                    "-s",
+                    str(keychain),
+                    *searched,
+                ],
+                "adding the signing keychain",
+            )
+            listed = tool(
+                ["security", "find-identity", "-v", "-p", "codesigning", str(keychain)],
+                "finding the signing identity",
+            )
+            identities = re.findall(
+                r'^\s*\d+\) ([0-9A-F]{40}) "Developer ID Application: ',
+                listed,
+                re.MULTILINE,
+            )
+            require(
+                len(identities) == 1,
+                f"expected one valid Developer ID Application identity, found {len(identities)}",
+            )
+            identity = identities[0]
+            print("Signing with a Developer ID Application identity", flush=True)
+
+            def sign(path: Path, mode: str) -> None:
+                require(mode == "developer-id", "this signer uses the Developer ID")
+                tool(
+                    [
+                        "codesign",
+                        "--force",
+                        "--options",
+                        "runtime",
+                        "--timestamp",
+                        "--keychain",
+                        str(keychain),
+                        "--sign",
+                        identity,
+                        str(path),
+                    ],
+                    "Developer ID signing",
+                )
+                notarise(path, api_key, env)
+
+            yield sign
+        finally:
+            subprocess.run(
+                ["security", "list-keychains", "-d", "user", "-s", *searched],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+            subprocess.run(
+                ["security", "delete-keychain", str(keychain)],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+
+
+def notarise(path: Path, api_key: Path, env: dict[str, str]) -> None:
+    """Submit one signed executable to Apple and require it to be accepted.
+    Apple cannot staple a ticket to a bare executable, so Gatekeeper finds the
+    ticket online when the binary first runs."""
+    credentials = [
+        "--key",
+        str(api_key),
+        "--key-id",
+        env["APPLE_API_KEY_ID"],
+        "--issuer",
+        env["APPLE_API_ISSUER_ID"],
+    ]
+    with tempfile.TemporaryDirectory(prefix="build198x-notary-") as scratch:
+        upload = Path(scratch) / (path.name + ".zip")
+        tool(
+            ["ditto", "-c", "-k", "--keepParent", str(path), str(upload)],
+            "zipping for notarisation",
+        )
+        result = json.loads(
+            tool(
+                [
+                    "xcrun",
+                    "notarytool",
+                    "submit",
+                    str(upload),
+                    *credentials,
+                    "--wait",
+                    "--timeout",
+                    "45m",
+                    "--output-format",
+                    "json",
+                ],
+                "notarisation",
+                timeout=50 * 60,
+            )
+        )
+    submission, status = result.get("id", ""), result.get("status", "")
+    print(f"Notarisation of {path.name}: {submission} {status}", flush=True)
+    if status != "Accepted":
+        log = ""
+        if re.fullmatch(r"[0-9a-f-]{36}", submission):
+            log = tool(
+                ["xcrun", "notarytool", "log", submission, *credentials],
+                "fetching the notarisation log",
+            )
+        raise ValueError(f"Apple did not accept {path.name} ({status}): {log[-4000:]}")
 
 
 def sign_archives(
@@ -257,28 +452,52 @@ SignatureCheck = Callable[[bytes, str], None]
 
 def check_signature(executable: bytes, mode: str) -> None:
     """codesign must accept the signature. Gatekeeper must accept a Developer ID
-    signature and reject an ad-hoc one, so this check is seen to fail."""
+    signature as notarised and reject an ad-hoc one, so this check is seen to
+    fail. `spctl --type execute` rejects every bare executable as "not an app",
+    so Gatekeeper judges the signature itself (`--context
+    context:primary-signature`), as it does for a downloaded command-line tool."""
     with tempfile.TemporaryDirectory(prefix="build198x-check-") as scratch:
         path = Path(scratch) / "executable"
         path.write_bytes(executable)
         path.chmod(0o755)
-        subprocess.run(
-            ["codesign", "--verify", "--strict", str(path)],
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
+        tool(["codesign", "--verify", "--strict", str(path)], "codesign verification")
         gatekeeper = subprocess.run(
-            ["spctl", "--assess", "--type", "execute", str(path)],
+            [
+                "spctl",
+                "--assess",
+                "--type",
+                "open",
+                "--context",
+                "context:primary-signature",
+                "-vv",
+                str(path),
+            ],
             capture_output=True,
             check=False,
             timeout=120,
         )
-        accepted = gatekeeper.returncode == 0
-        require(
-            accepted == (mode == "developer-id"),
-            f"Gatekeeper result unexpected for {mode}",
-        )
+        verdict = (gatekeeper.stdout + gatekeeper.stderr).decode(errors="replace")
+        notarised = gatekeeper.returncode == 0 and NOTARISED in verdict.splitlines()
+        if mode == "developer-id":
+            require(notarised, f"Gatekeeper did not accept it as notarised: {verdict}")
+            details = subprocess.run(
+                ["codesign", "--display", "--verbose=2", str(path)],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            ).stderr.decode(errors="replace")
+            require(
+                re.search(
+                    r"^CodeDirectory .*flags=\S*\(runtime\)", details, re.MULTILINE
+                )
+                is not None,
+                "the hardened runtime is not enabled",
+            )
+        else:
+            require(
+                gatekeeper.returncode != 0,
+                f"Gatekeeper accepted an ad-hoc signature: {verdict}",
+            )
 
 
 def check_formulae(plan: dict[str, Any], target: str, dist: Path) -> None:
@@ -361,8 +580,11 @@ def guarded_command(root: Path, argv: list[str], manifest: Path) -> dict[str, st
     before = source_identity(root)
     require(bool(argv), "missing packaging command")
     manifest.parent.mkdir(parents=True, exist_ok=True)
+    clean = {k: v for k, v in os.environ.items() if k not in SIGNING_SECRETS}
     with manifest.open("wb") as output:
-        subprocess.run(argv, cwd=root, stdout=output, check=True, timeout=1200)
+        subprocess.run(
+            argv, cwd=root, stdout=output, check=True, timeout=1200, env=clean
+        )
     require(source_identity(root) == before, "source changed during packaging")
     return before
 
@@ -373,7 +595,7 @@ def build(
     manifest: Path,
     dist: Path,
     argv: list[str],
-    signer: Signer = codesign,
+    signer: Signer | None = None,
 ) -> list[dict[str, Any]]:
     require(native_target() == target, "packaging must use native host")
     for name in PACKAGES:
@@ -383,8 +605,11 @@ def build(
         )
     mode = signing_mode(target, dict(os.environ))
     source = guarded_command(root, argv, manifest)
-    if mode != "none":
-        sign_archives(manifest, target, dist, mode, signer)
+    if mode == "developer-id" and signer is None:
+        with developer_id(dict(os.environ)) as identity:
+            sign_archives(manifest, target, dist, mode, identity)
+    elif mode != "none":
+        sign_archives(manifest, target, dist, mode, signer or codesign)
     receipts = []
     for artifact in archive_records(read_json(manifest), target, dist):
         receipt = {

@@ -41,15 +41,28 @@ How it signs depends on the run:
   receipt, and the `codesign` and Gatekeeper checks.
 
 The certificate goes into a temporary keychain made for the job and deleted
-afterwards. No secret reaches a log, a receipt or an artifact.
+afterwards. No secret reaches a log, a receipt or an artifact. Only the macOS
+release build step receives the secrets, and `source_lock.py` strips them from
+the environment of `dist build`, so no dependency's build script can read them.
+A failing Apple tool reports its own output, never its command line.
+
+A manual *Candidate packages* run can ask for `macos_signing: developer-id`.
+It signs and notarises exactly as a release does, without publishing, so the
+whole chain can be proved before a release depends on it.
 
 ## Checks
 
 - **The five-host verification job** gains, on both macOS hosts:
   `codesign --verify --strict` on the extracted executable. On release runs it
-  also requires `spctl --assess --type execute` to accept it and the signing
-  authority to be our Developer ID; that only passes once notarisation has
-  succeeded. The control: an ad-hoc-signed binary must fail `spctl`.
+  also requires Gatekeeper to report `source=Notarized Developer ID` and the
+  signature to carry the hardened runtime; that only passes once notarisation
+  has succeeded. The control: an ad-hoc-signed binary must be rejected.
+  `spctl --assess --type execute` rejects *every* bare executable as "not an
+  app", even a notarised one such as 1Password's `op`, so step 1's control
+  could never fail. The check uses `spctl --assess --type open --context
+  context:primary-signature`, which accepts `op` as `Notarized Developer ID`,
+  accepts Apple's own `/bin/ls` as `Apple System` (refused by both modes), and
+  rejects an ad-hoc binary.
 - **The Homebrew formula** must carry the signed archives' SHA-256. Tested
   locally with dist 0.34.0: dist builds the formula and `sha256.sum` from the
   **manifest's** checksums, not from the archives or their `.sha256` files, so
@@ -89,11 +102,12 @@ unsigned, and no claim is made for them.
    `source_lock.py` and the generated workflow. Verify on a PR run: the macOS
    archives are re-signed and re-hashed, receipts verify on all five hosts, the
    formula carries the new checksums, and the `spctl` control fails as expected.
-2. Add the Developer ID and notarisation path behind the secrets. Verify on
-   the next release: the five-host check runs before anything publishes, so a
-   failed signature or notarisation stops the release. The job's `notarytool`
-   log must show "Accepted", and `spctl` must accept the binaries on both
-   macOS hosts.
+2. Add the Developer ID and notarisation path behind the secrets. Verify with
+   a manual candidate run (`macos_signing: developer-id`): each macOS build log
+   must show "Notarisation of … Accepted" for both executables, and the
+   verification job on both macOS hosts must report them `Notarized Developer
+   ID`. The next release repeats this before anything publishes, so a failed
+   signature or notarisation stops the release.
 3. Download that release's macOS archive in a browser and confirm it opens
    without a Gatekeeper prompt, then close #116.
 
