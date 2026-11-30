@@ -119,7 +119,8 @@ fn mutation_refuses_existing_destinations_and_invalid_sources() {
     assert!(!f.0.join("fixture.adf").exists());
 }
 
-/// A DD/OFS and an HD/FFS source, each holding `docs/note.txt`.
+/// A DD/OFS and an HD/FFS source, each holding `docs/note.txt` plus `filean`
+/// and `fileba`, which share root hash bucket 33 (`fileba` is last in it).
 fn sources() -> Vec<(&'static str, Vec<u8>)> {
     [("dd", DD, FileSystem::Ofs), ("hd", HD, FileSystem::Ffs)]
         .into_iter()
@@ -130,6 +131,9 @@ fn sources() -> Vec<(&'static str, Vec<u8>)> {
             volume
                 .add_file("docs/note.txt", b"hello amiga\n")
                 .expect("add file");
+            for name in ["filean", "fileba"] {
+                volume.add_file(name, b"collide\n").expect("add file");
+            }
             (tag, volume.build().expect("source image"))
         })
         .collect()
@@ -253,4 +257,123 @@ fn path_selectors_are_required_where_needed_and_refused_elsewhere() {
         assert!(!f.0.join("fixture.adf").exists());
     }
     assert_eq!(f.read("source.adf"), source);
+}
+
+fn header_of(source: &[u8], path: &str) -> u32 {
+    Disk::open(source)
+        .expect("source opens")
+        .inspect(path)
+        .expect("path exists")
+        .components
+        .last()
+        .expect("a component")
+        .header_block
+}
+
+#[test]
+fn directory_mutations_damage_only_the_selected_header() {
+    for (tag, source) in sources() {
+        let f = Fixture::new(&format!("directory-{tag}"));
+        std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+        let blocks = (source.len() / 512) as u32;
+        for path in ["docs/note.txt", "docs", "fileba"] {
+            let header = header_of(&source, path);
+            for (name, reason, repaired) in [
+                ("header-checksum", "header checksum", false),
+                ("hash-chain-loop", "directory cycle", true),
+                ("hash-chain-range", "block pointer out of range", true),
+            ] {
+                let output = format!("{name}-{}.adf", path.replace('/', "-"));
+                let run = f.run(&[
+                    "mutate",
+                    "source.adf",
+                    name,
+                    "--path",
+                    path,
+                    "-o",
+                    &output,
+                    "--format",
+                    "json",
+                ]);
+                assert!(run.status.success(), "{name} {path}: {run:?}");
+                let receipt = String::from_utf8(run.stdout).expect("JSON receipt");
+                for field in [
+                    format!("\"block\":{header}"),
+                    format!("\"checksum_repaired\":{repaired}"),
+                ] {
+                    assert!(receipt.contains(&field), "missing {field}: {receipt}");
+                }
+
+                let mutant = f.read(&output);
+                let start = header as usize * 512;
+                let changed = differing(&source, &mutant);
+                assert!(!changed.is_empty(), "{name} {path}");
+                assert!(
+                    changed.iter().all(|&at| (start..start + 512).contains(&at)),
+                    "{name} {path} changed {changed:?}"
+                );
+                let fixture = Disk::open(&mutant).expect("fixture opens");
+                assert!(
+                    matches!(fixture.verify(), Err(Error::Corrupt { what }) if what == reason),
+                    "{name} {path}"
+                );
+                let problems = fixture.check().problems;
+                let expected = match name {
+                    "header-checksum" => matches!(
+                        problems.as_slice(),
+                        [Problem::Checksum { block, what: "header", .. }] if *block == header
+                    ),
+                    "hash-chain-loop" => {
+                        problems
+                            == vec![Problem::Cycle {
+                                block: header,
+                                what: "directory",
+                            }]
+                    }
+                    _ => matches!(
+                        problems.as_slice(),
+                        [Problem::BlockOutOfRange { block, what: "hash chain", .. }]
+                            if *block == blocks
+                    ),
+                };
+                assert!(expected, "{name} {path}: {problems:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hash_chain_mutations_refuse_the_root_and_inner_chain_entries() {
+    let f = Fixture::new("chain-refusals");
+    let (_, source) = sources().remove(0);
+    std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+    for (name, path, reason) in [
+        ("hash-chain-loop", "/", "not the root"),
+        (
+            "hash-chain-range",
+            "filean",
+            "select the last entry in that chain",
+        ),
+        (
+            "hash-chain-loop",
+            "filean",
+            "select the last entry in that chain",
+        ),
+    ] {
+        let output = f.run(&[
+            "mutate",
+            "source.adf",
+            name,
+            "--path",
+            path,
+            "-o",
+            "out.adf",
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{name} {path}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+        assert!(!f.0.join("out.adf").exists());
+    }
 }

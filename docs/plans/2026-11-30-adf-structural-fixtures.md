@@ -39,7 +39,7 @@ a measurement differs, the test records the measured set and the PR says why.
 | Bitmap | `bitmap-checksum` | flip bitmap checksum | bitmap checksum | Checksum(bitmap) |
 | Bitmap | `bitmap-free --path P` | mark P's header block free | filesystem structure | AllocatedButFree |
 | Directory | `header-checksum --path P` | flip P's header checksum | header checksum | Checksum(header) |
-| Directory | `hash-chain-loop --path P` | P's hash-chain link points at P | directory cycle | Cycle(hash chain) |
+| Directory | `hash-chain-loop --path P` | P's hash-chain link points at P | directory cycle | Cycle(directory) — measured; `check` keeps one visited set, so any revisit is a directory cycle |
 | Directory | `hash-chain-range --path P` | P's hash-chain link points past the disk | block pointer out of range | BlockOutOfRange(hash chain) |
 | OFS data | `data-checksum --path P` | flip first data block's checksum | OFS data-block checksum | Checksum(data) |
 | OFS data | `data-owner --path P` | first data block names the wrong header | filesystem structure | InvalidField(header key) |
@@ -51,6 +51,9 @@ a measurement differs, the test records the measured set and the PR says why.
 
 `root-type` from #11's list is left out: `root-checksum` already covers the
 root block, and nothing downstream has asked for a type fault.
+
+The hash-chain mutations accept only the last entry in a chain. Replacing a
+non-zero link would also cut off the entries after it, which is a second fault.
 
 Selectors fail with exit 1 and a plain reason when the path is missing, is the
 wrong kind (a directory for `data-*`), is on the wrong filesystem (FFS for
