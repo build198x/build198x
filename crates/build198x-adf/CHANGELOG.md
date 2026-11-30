@@ -11,7 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- sign and notarise the macOS downloads
+- The macOS binaries are signed with a Developer ID and notarised by Apple, so
+  a copy downloaded from the Releases page runs without a Gatekeeper warning.
+  Apple can't attach its approval to a bare command-line binary, so macOS
+  checks it online the first time the binary runs. Homebrew and installer
+  users were never blocked and notice no change.
+  ([#116](https://github.com/build198x/build198x/issues/116))
 
 ## [0.3.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.18...build198x-adf-v0.3.0) - 2026-11-30
 
