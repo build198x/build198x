@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.18](https://github.com/build198x/build198x/compare/build198x-v0.2.17...build198x-v0.2.18) - 2026-11-30
+
+### Fixed
+
+- refuse an output path that is also an input
+
 ## [0.2.17](https://github.com/build198x/build198x/compare/build198x-v0.2.16...build198x-v0.2.17) - 2026-11-30
 
 ### Changed
