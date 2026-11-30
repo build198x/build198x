@@ -1,4 +1,5 @@
 """Compare the ROM's own LIST on screen with the source and with basic_rom.py's reading."""
+
 import json
 import re
 import sys
@@ -22,7 +23,9 @@ def wrap(lines: list[str], width: int) -> list[str]:
     because the editor wraps before RETURN arrives."""
     rows = []
     for line in lines:
-        rows += [line[i:i + width].rstrip() for i in range(0, max(len(line), 1), width)]
+        rows += [
+            line[i : i + width].rstrip() for i in range(0, max(len(line), 1), width)
+        ]
         if width == 40 and line and len(line) % 40 == 0:
             rows.append("")
     return rows
@@ -32,8 +35,13 @@ def zx_screen_rows(result: Path) -> list[str] | None:
     fields = dict(l.split("=", 1) for l in result.read_text().splitlines() if "=" in l)
     if "bitmap" not in fields:
         return None
-    rows = [r.rstrip() for r in screen_text.rows(bytes.fromhex(fields["bitmap"]), ZX_ROM)[:22]]
-    start = next((i for i, r in enumerate(rows) if re.match(r"^[ \d]{3}\d", r)), len(rows))
+    rows = [
+        r.rstrip()
+        for r in screen_text.rows(bytes.fromhex(fields["bitmap"]), ZX_ROM)[:22]
+    ]
+    start = next(
+        (i for i, r in enumerate(rows) if re.match(r"^[ \d]{3}\d", r)), len(rows)
+    )
     body = rows[start:]
     while body and not body[-1]:
         body.pop()
@@ -49,25 +57,42 @@ def c64_screen_rows(result: Path, expected_rows: int) -> list[str] | None:
     end = max(i for i, r in enumerate(rows) if r == "READY.")
     if end - expected_rows < 0:
         return None
-    return rows[end - expected_rows:end]
+    return rows[end - expected_rows : end]
 
 
 def main() -> int:
     zx_tokens = basic_rom.spectrum_tokens(ZX_ROM)
     c64_tokens = basic_rom.c64_tokens(C64_BASIC)
     summary = {}
-    cases = [("sinclair-zx-spectrum", json.load(open("listzx/plan.json")), "listzx", 32),
-             ("commodore-c64", json.load(open("list_sample.json"))["commodore-c64"], "listc64", 40)]
+    cases = [
+        (
+            "sinclair-zx-spectrum",
+            json.loads(Path("listzx/plan.json").read_text()),
+            "listzx",
+            32,
+        ),
+        (
+            "commodore-c64",
+            json.loads(Path("list_sample.json").read_text())["commodore-c64"],
+            "listc64",
+            40,
+        ),
+    ]
     for machine, units, folder, width in cases:
         source_ok = reader_ok = missing = cursor = 0
         problems = []
         for n, unit in enumerate(units):
             result = Path(folder, f"p{n:02d}.result")
             screen = None
-            source = [l for l in (SRC / unit["source"]).read_text().splitlines() if l.strip()]
+            source = [
+                l for l in (SRC / unit["source"]).read_text().splitlines() if l.strip()
+            ]
             if result.exists():
-                screen = (zx_screen_rows(result) if machine == "sinclair-zx-spectrum"
-                          else c64_screen_rows(result, len(wrap(source, width))))
+                screen = (
+                    zx_screen_rows(result)
+                    if machine == "sinclair-zx-spectrum"
+                    else c64_screen_rows(result, len(wrap(source, width)))
+                )
             if screen is None:
                 missing += 1
                 problems.append(f"{unit['source']}: no screen captured")
@@ -79,18 +104,27 @@ def main() -> int:
                 data = Path(unit["tap"]).read_bytes()
                 reader = basic_rom.spectrum_list(basic_rom.tap_program(data), zx_tokens)
             else:
-                reader = basic_rom.c64_list(Path("out/basic", unit["output"]).read_bytes(), c64_tokens)
+                reader = basic_rom.c64_list(
+                    Path("out/basic", unit["output"]).read_bytes(), c64_tokens
+                )
             # The source omits the invisible trailing spaces; basic_rom.py restores
             # them by the ROM's rules, and reads back as the source for all 241.
             visible = [l.rstrip(" ") for l in reader]
             if marked == wrap(reader, width) and visible == source:
                 source_ok += 1
             else:
-                problems.append(f"{unit['source']}: screen {marked[:3]} vs source {wrap(source, width)[:3]}")
+                problems.append(
+                    f"{unit['source']}: screen {marked[:3]} vs source {wrap(source, width)[:3]}"
+                )
             reader_ok += marked == wrap(reader, width)
-        summary[machine] = {"programs": len(units), "ROM LIST matches source": source_ok,
-                            "ROM LIST matches basic_rom.py": reader_ok, "no capture": missing,
-                            "current-line marker seen": cursor, "problems": problems[:8]}
+        summary[machine] = {
+            "programs": len(units),
+            "ROM LIST matches source": source_ok,
+            "ROM LIST matches basic_rom.py": reader_ok,
+            "no capture": missing,
+            "current-line marker seen": cursor,
+            "problems": problems[:8],
+        }
     print(json.dumps(summary, indent=1))
     Path("list_results.json").write_text(json.dumps(summary, indent=2))
     return 0

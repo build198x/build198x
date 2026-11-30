@@ -11,7 +11,8 @@ and [`2026-11-30-workflow-baseline.json`](2026-11-30-workflow-baseline.json).
   **byte-identical output**, and pass every check.
 - Outside readers confirm the output is correct, not just unchanged: the
   Spectrum ROM loads the tape in MAME, `xdftool` reads the disk, Kickstart 1.3
-  boots it and runs Signal, and every BASIC program lists back as its source.
+  boots it and runs Signal, and every BASIC program loads through the machine's
+  own loader and reads back as its source.
 - The audit found one data-loss bug, #107 (commands could replace their own
   input), fixed in 0.2.18, and one release fault, a cancelled release (#105).
 - **The curriculum can move its pin from 0.2.9 to 0.2.18.** See the last section.
@@ -54,11 +55,23 @@ Every output is identical on all hosts, so one run covers them all.
 | Meteor Storm tape, authored and generated loaders | the official 48K ROM in MAME 0.289 | all 6,912 screen bytes and 11,757 CODE bytes arrive; ERR_NR `$FF` | a flipped parity byte gives ERR_NR `$1A` ("R Tape loading error"); a changed CODE byte is caught |
 | Signal disk | `xdftool` (amitools) | lists `signal` and `s/startup-sequence`, reads back the exact executable; `bitmap info` counts the 15 blocks expected | rejects damaged root, bitmap and data checksums |
 | Signal disk | Kickstart 1.3 (315093-02), run in Emu198x 0.48.5 | the ROM boots the disk and runs the startup-sequence. The CPU runs Signal's code: every instruction byte matches the file and all 65 relocations are consistent | — |
-| 241 BASIC programs | keyword tables read from the official 48K and C64 BASIC ROMs, spacing per the ROM disassembly | all 241 read back as their source | a swapped token, or any one spacing rule broken, is caught |
-| 79 BASIC programs short enough for one screen (35 Spectrum, 44 C64) | the ROM's own `LIST` in MAME, read off the screen | all 79 match the source and the ROM-table reading | a swapped token shows on screen and is caught |
+| 178 Spectrum BASIC tapes, as released (auto-running) | the 48K ROM's own tape loader in MAME | all 178 load with no error; the program area equals the file byte for byte | a changed byte with stale parity gives "R Tape loading error"; with parity fixed, the byte comparison catches it |
+| 63 C64 BASIC programs | the C64's own `LOAD"…",8,1` through the KERNAL and 1541 drive ROMs in MAME, from a D64 written by VICE's `c1541` | all 63 load at the file's own load address; memory equals the file byte for byte, link pointers included | a file with the wrong load address is caught |
+| all 241 BASIC programs | keyword tables read from the official 48K and C64 BASIC ROMs, spacing per the ROM disassembly | all 241 read back as their source | a swapped token, or any one spacing rule broken, is caught |
+| 79 programs short enough for one screen (35 Spectrum, 44 C64) | the ROM's own `LIST` in MAME, read off the screen | all 79 match the source and the ROM-table reading | a swapped token shows on screen and is caught |
 
-The Spectrum tape and both BASIC checks use MAME, which shares no code with the
-family. The Amiga boot uses Emu198x as hardware, but Kickstart decides whether
+Every BASIC program goes through its machine's own loader, so the tape header
+or load address Build198x wrote is tested as well as the program. Reading the
+listing back is split: the ROM keyword tables cover all 241, and the ROM's own
+`LIST` runs on the 79 that fit one screen, as a check that the spacing rules
+used for all 241 match the ROM. For `LIST` on the Spectrum, the 35 programs
+were rebuilt without auto-run so they would not start; their program bytes
+equal the released ones. For `LIST` on the C64, the program bytes were placed
+in memory directly, so `LIST` follows Build198x's own line links unrepaired.
+
+The Spectrum and BASIC checks use MAME, which shares no code with the family.
+MAME's typing occasionally garbled a command (3 in about 110); those runs
+were repeated. The Amiga boot uses Emu198x as hardware, but Kickstart decides whether
 the disk boots. MAME's A500 needs a keyboard ROM (`6570-036`) that isn't in the
 local MAME library.
 
@@ -101,6 +114,7 @@ and `basic`. With 0.2.18:
 
 - `basic lint` passes the whole curriculum corpus on all five hosts;
 - all 241 unit builds succeed, with identical bytes on every host;
+- every built program loads through its machine's own loader, byte for byte;
 - every built program reads back as its source through the ROMs' own keyword
   tables, and the 79 short ones through the ROM's own `LIST`.
 
