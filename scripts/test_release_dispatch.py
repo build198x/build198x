@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from generate_release_workflow import original_installs
 from release_dispatch import IDENTITY_SCRIPT, REPLACEMENTS, add_dispatch
 
 
@@ -111,7 +112,9 @@ class DispatchTests(unittest.TestCase):
 
     def test_missing_checkout_anchor_is_not_silently_dropped(self) -> None:
         root = Path(__file__).resolve().parent.parent
-        original = (root / ".github/workflows/build198x-release.yml").read_text()
+        original = original_installs(
+            (root / ".github/workflows/build198x-release.yml").read_text()
+        )
         for old, new, _ in reversed(REPLACEMENTS):
             original = original.replace(new, old)
         with self.assertRaises(ValueError):

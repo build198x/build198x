@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,82 @@ RUNNER = "    runs-on: ${{ matrix.runner }}"
 BUILD_STEP = "      - name: Build artifacts\n        run: |\n"
 # Release runs sign the macOS packages with the Developer ID and notarise them.
 # Only a macOS release build is handed the credentials.
+# GitHub's release-asset links can arrive already expired (HTTP 618,
+# jwt:expired), so every dist install retries, each attempt starting again from
+# the release URL for a fresh link. cargo-dist's own install command is kept.
+RETRY_COMMENT = (
+    "        # GitHub's release-asset links can arrive already expired (HTTP 618),\n"
+    "        # so each attempt starts again from the release URL for a fresh link.\n"
+)
+UNIX_RETRY = """          for attempt in 1 2 3 4 5; do
+            if bash -o pipefail -c "$INSTALL_DIST"; then
+              exit 0
+            fi
+            echo "dist install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
+"""
+WINDOWS_RETRY = """          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+              Invoke-Expression $env:INSTALL_DIST
+              exit 0
+            } catch {
+              Write-Warning "dist install attempt $attempt failed: $_"
+            }
+            Start-Sleep -Seconds (15 * $attempt)
+          }
+          exit 1
+"""
+PLAN_INSTALL = re.compile(
+    r"      - name: Install dist\n"
+    r"        # we specify bash to get pipefail; it guards against the `curl` command\n"
+    r"        # failing\. otherwise `sh` won't catch that `curl` returned non-0\n"
+    r"        shell: bash\n"
+    r'        run: "(curl [^"\n]+ \| sh)"\n'
+)
+LOCAL_INSTALL = (
+    "      - name: Install dist\n        run: ${{ matrix.install_dist.run }}\n"
+)
+RETRIED_LOCAL_INSTALL = (
+    "      - name: Install dist\n"
+    "        if: runner.os != 'Windows'\n" + RETRY_COMMENT + "        shell: bash\n"
+    "        env:\n"
+    "          INSTALL_DIST: ${{ matrix.install_dist.run }}\n"
+    "        run: |\n" + UNIX_RETRY + "      - name: Install dist (Windows)\n"
+    "        if: runner.os == 'Windows'\n" + RETRY_COMMENT + "        shell: pwsh\n"
+    "        env:\n"
+    "          INSTALL_DIST: ${{ matrix.install_dist.run }}\n"
+    "        run: |\n" + WINDOWS_RETRY
+)
+
+
+def retried_plan_install(command: str) -> str:
+    return (
+        "      - name: Install dist\n" + RETRY_COMMENT + "        shell: bash\n"
+        "        env:\n"
+        f'          INSTALL_DIST: "{command}"\n'
+        "        run: |\n" + UNIX_RETRY
+    )
+
+
+def original_installs(text: str) -> str:
+    """The inverse of the install retries, so tests can rebuild the template."""
+    command = re.search(
+        r'^          INSTALL_DIST: "(curl [^"\n]+)"$', text, re.MULTILINE
+    )
+    if command is None:
+        raise ValueError("missing retried plan install")
+    return text.replace(
+        retried_plan_install(command[1]),
+        "      - name: Install dist\n"
+        "        # we specify bash to get pipefail; it guards against the `curl` command\n"
+        "        # failing. otherwise `sh` won't catch that `curl` returned non-0\n"
+        "        shell: bash\n"
+        f'        run: "{command[1]}"\n',
+    ).replace(RETRIED_LOCAL_INSTALL, LOCAL_INSTALL)
+
+
 RELEASE_MACOS = "runner.os == 'macOS' && needs.plan.outputs.publishing == 'true'"
 SIGNED_BUILD_STEP = (
     "      - name: Build artifacts\n        env:\n"
@@ -40,13 +117,23 @@ def transform(text: str) -> str:
     dependency = "  custom-test-linux-packages:\n    needs:\n      - plan\n      - build-local-artifacts\n"
     rust = "      - name: Install Rust non-interactively if not already installed"
     upload = "          name: artifacts-build-local-${{ join(matrix.targets, '_') }}\n          path: |\n            ${{ steps.cargo-dist.outputs.paths }}\n            ${{ env.BUILD_MANIFEST_NAME }}"
-    for anchor in (PERMISSIVE, dependency, rust, upload, BUILD, RUNNER, BUILD_STEP):
+    for anchor in (
+        PERMISSIVE,
+        dependency,
+        rust,
+        upload,
+        BUILD,
+        RUNNER,
+        BUILD_STEP,
+        LOCAL_INSTALL,
+    ):
         if text.count(anchor) != 1:
             raise ValueError(
                 "cargo-dist template changed; review producer/publication guards"
             )
-    return add_dispatch(
+    text = add_dispatch(
         text.replace(PERMISSIVE, REQUIRED)
+        .replace(LOCAL_INSTALL, RETRIED_LOCAL_INSTALL)
         .replace(RUNNER, RECOVERY_RUNNER)
         .replace(dependency, dependency + "      - build-global-artifacts\n")
         .replace(BUILD, GUARDED_BUILD)
@@ -62,6 +149,9 @@ def transform(text: str) -> str:
             + "\n            target/distrib/*-${{ join(matrix.targets, ',') }}-source-lock.json",
         )
     )
+    if len(PLAN_INSTALL.findall(text)) != 1:
+        raise ValueError("cargo-dist template changed; review the dist install retry")
+    return PLAN_INSTALL.sub(lambda m: retried_plan_install(m[1]), text)
 
 
 def generate(root: Path, check: bool) -> None:
