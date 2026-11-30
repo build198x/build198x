@@ -126,6 +126,30 @@ const MUTATIONS: &[Mutation] = &[
         problems: &["data chain mismatch", "short file"],
         apply: data_next,
     },
+    Mutation {
+        name: "extension-checksum",
+        needs_path: true,
+        checksum_repaired: false,
+        verify: "extension-block checksum",
+        problems: &["checksum (extension)"],
+        apply: extension_checksum,
+    },
+    Mutation {
+        name: "extension-loop",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "extension chain loop",
+        problems: &["cycle (extension)"],
+        apply: extension_loop,
+    },
+    Mutation {
+        name: "extension-range",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "block pointer out of range",
+        problems: &["block out of range (extension)"],
+        apply: extension_range,
+    },
 ];
 
 /// The mutation names, in table order, for usage text.
@@ -477,6 +501,42 @@ fn ofs_data(image: &[u8], path: Option<&str>, at_least: usize) -> Result<(u32, V
         ));
     }
     Ok((file.header_block, blocks))
+}
+
+/// An extension block's link to the next one: the second longword from the end.
+const EXTENSION_NEXT: usize = BLOCK_BYTES - 8;
+
+fn extension_checksum(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let last = last_extension(image, path)?;
+    flip_low_bit(image, last, 20)
+}
+
+fn extension_loop(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let last = last_extension(image, path)?;
+    set_field(image, last, EXTENSION_NEXT, |_| last)
+}
+
+fn extension_range(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let last = last_extension(image, path)?;
+    let blocks = u32::try_from(image.len() / BLOCK_BYTES)
+        .map_err(|_| "the image is too large for a block pointer".to_owned())?;
+    set_field(image, last, EXTENSION_NEXT, |_| blocks)
+}
+
+/// The last extension block of the file `path` names. Damaging the last one
+/// means no later extension block is cut off.
+fn last_extension(image: &[u8], path: Option<&str>) -> Result<u32, String> {
+    let path = path.ok_or("this mutation needs --path")?;
+    let disk = Disk::open(image).map_err(|error| error.to_string())?;
+    let file = disk
+        .inspect(path)
+        .map_err(|error| error.to_string())?
+        .file
+        .ok_or_else(|| format!("{path} is a directory; select a file"))?;
+    file.extension_blocks
+        .last()
+        .copied()
+        .ok_or_else(|| format!("{path} has no extension block; it needs more than 72 data blocks"))
 }
 
 /// Replace one longword of a header-style block and repair its checksum.
