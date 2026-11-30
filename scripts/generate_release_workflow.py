@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from release_dispatch import add_dispatch
+from source_lock import SIGNING_SECRETS
 
 WORKFLOW = Path(".github/workflows/build198x-release.yml")
 PERMISSIVE = "(needs.custom-test-linux-packages.result == 'skipped' || needs.custom-test-linux-packages.result == 'success')"
@@ -17,6 +18,19 @@ REQUIRED = "(needs.custom-test-linux-packages.result == 'success')"
 BUILD = "          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json"
 GUARDED_BUILD = "          python scripts/source_lock.py build \"${{ join(matrix.targets, ',') }}\" dist-manifest.json target/distrib -- dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }}"
 RUNNER = "    runs-on: ${{ matrix.runner }}"
+BUILD_STEP = "      - name: Build artifacts\n        run: |\n"
+# Release runs sign the macOS packages with the Developer ID and notarise them.
+# Only a macOS release build is handed the credentials.
+RELEASE_MACOS = "runner.os == 'macOS' && needs.plan.outputs.publishing == 'true'"
+SIGNED_BUILD_STEP = (
+    "      - name: Build artifacts\n        env:\n"
+    f"          BUILD198X_MACOS_SIGNING: ${{{{ {RELEASE_MACOS} && 'developer-id' || 'adhoc' }}}}\n"
+    + "".join(
+        f"          {name}: ${{{{ {RELEASE_MACOS} && secrets.{name} || '' }}}}\n"
+        for name in SIGNING_SECRETS
+    )
+    + "        run: |\n"
+)
 RECOVERY_RUNNER = (
     "    runs-on: ${{ matrix.runner == 'macos-14' && 'macos-15' || matrix.runner }}"
 )
@@ -26,7 +40,7 @@ def transform(text: str) -> str:
     dependency = "  custom-test-linux-packages:\n    needs:\n      - plan\n      - build-local-artifacts\n"
     rust = "      - name: Install Rust non-interactively if not already installed"
     upload = "          name: artifacts-build-local-${{ join(matrix.targets, '_') }}\n          path: |\n            ${{ steps.cargo-dist.outputs.paths }}\n            ${{ env.BUILD_MANIFEST_NAME }}"
-    for anchor in (PERMISSIVE, dependency, rust, upload, BUILD, RUNNER):
+    for anchor in (PERMISSIVE, dependency, rust, upload, BUILD, RUNNER, BUILD_STEP):
         if text.count(anchor) != 1:
             raise ValueError(
                 "cargo-dist template changed; review producer/publication guards"
@@ -36,6 +50,7 @@ def transform(text: str) -> str:
         .replace(RUNNER, RECOVERY_RUNNER)
         .replace(dependency, dependency + "      - build-global-artifacts\n")
         .replace(BUILD, GUARDED_BUILD)
+        .replace(BUILD_STEP, SIGNED_BUILD_STEP)
         .replace(
             rust,
             "      - uses: actions/setup-python@v6\n        with:\n          python-version: '3.13'\n"

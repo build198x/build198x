@@ -17,8 +17,14 @@ receipt binds the *signed* archive and executable that ship. Receipts are
 schema 2 and record `executable_signature`: `adhoc` or `developer-id` on macOS,
 `none` elsewhere. The receipt itself stays unsigned. The signature is a
 separate claim, checked on the macOS hosts: `codesign --verify --strict` must
-pass, and Gatekeeper (`spctl`) must accept a Developer ID signature and reject
-an ad-hoc one. Re-signing updates the archive's `.sha256` and the manifest's
+pass, and Gatekeeper must accept a Developer ID signature as `Notarized
+Developer ID`, with the hardened runtime, and reject an ad-hoc one. Gatekeeper
+judges the signature itself (`spctl --assess --type open --context
+context:primary-signature`), because `--type execute` rejects every bare
+executable as "not an app". Release runs sign with the Developer ID and
+notarise; every other run signs ad hoc. The signing credentials reach only the
+macOS release build step, and the packaging command it wraps never sees them.
+Re-signing updates the archive's `.sha256` and the manifest's
 checksum, because dist builds the Homebrew formula and `sha256.sum` from the
 manifest; release verification requires both to name the signed archives.
 

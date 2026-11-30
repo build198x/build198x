@@ -18,20 +18,24 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from generate_release_workflow import (
     BUILD,
+    BUILD_STEP,
     GUARDED_BUILD,
     PERMISSIVE,
     RECOVERY_RUNNER,
     REQUIRED,
     RUNNER,
+    SIGNED_BUILD_STEP,
     transform,
 )
 from release_dispatch import REPLACEMENTS
 from source_lock import (
     PACKAGES,
     RECEIPT_SCHEMA,
+    SIGNING_SECRETS,
     TARGETS,
     archive_records,
     build,
@@ -156,6 +160,21 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(
             actual["cargo_lock_sha256"], sha(self.git("show", "HEAD:Cargo.lock"))
         )
+
+    def test_packaging_command_never_sees_signing_secrets(self) -> None:
+        manifest = self.root / "manifest.json"
+        planted = {name: "planted-" + name for name in SIGNING_SECRETS}
+        with mock.patch.dict("os.environ", {**planted, "FIXTURE_KEPT": "kept"}):
+            guarded_command(
+                self.root,
+                self.command("import json,os;print(json.dumps(dict(os.environ)))"),
+                manifest,
+            )
+        seen = json.loads(manifest.read_text())
+        self.assertEqual(seen.get("FIXTURE_KEPT"), "kept")
+        for name, value in planted.items():
+            self.assertNotIn(name, seen)
+            self.assertNotIn(value, json.dumps(seen))
 
     def test_bad_lock_rejects_before_packaging(self) -> None:
         lock = self.root / "Cargo.lock"
@@ -433,6 +452,7 @@ class WorkflowTests(unittest.TestCase):
             original.replace(REQUIRED, PERMISSIVE)
             .replace(RECOVERY_RUNNER, RUNNER)
             .replace(GUARDED_BUILD, BUILD)
+            .replace(SIGNED_BUILD_STEP, BUILD_STEP)
             .replace(
                 "      - uses: actions/setup-python@v6\n        with:\n          python-version: '3.13'\n",
                 "",
@@ -455,6 +475,60 @@ class WorkflowTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 transform(bad)
+
+    def test_only_macos_signing_runs_receive_the_credentials(self) -> None:
+        def env_of(path: str, step: str) -> dict[str, str]:
+            text = (ROOT / path).read_text()
+            block = text.split(f"      - name: {step}\n")[1].split("        run: |")[0]
+            return dict(
+                re.findall(r"^          ([A-Z0-9_]+): \$\{\{ (.*) \}\}$", block, re.MULTILINE)
+            )
+
+        def evaluate(expression: str, context: dict[str, Any]) -> Any:
+            python = (
+                re.sub(r"secrets\.(\w+)", r"'secret-\1'", expression)
+                .replace("runner.os", "os_")
+                .replace("needs.plan.outputs.publishing", "publishing")
+                .replace("inputs.macos_signing", "requested")
+                .replace("&&", "and")
+                .replace("||", "or")
+            )
+            return eval(python, {"__builtins__": {}}, context)
+
+        cases = [
+            (
+                ".github/workflows/build198x-release.yml",
+                "Build artifacts",
+                [{"publishing": p} for p in ("true", "false", "")],
+                lambda c: c["publishing"] == "true",
+            ),
+            (
+                ".github/workflows/test-linux-packages.yml",
+                "Build packages for this native runner",
+                [{"requested": r} for r in ("developer-id", "adhoc", "", None)],
+                lambda c: c["requested"] == "developer-id",
+            ),
+        ]
+        for path, step, contexts, signing in cases:
+            env = env_of(path, step)
+            self.assertEqual(
+                set(env) - {"BUILD198X_MACOS_SIGNING"}, set(SIGNING_SECRETS), path
+            )
+            self.assertEqual((ROOT / path).read_text().count("secrets.MACOS_"), 2, path)
+            for context in contexts:
+                for os_ in ("macOS", "Linux", "Windows"):
+                    full = {**context, "os_": os_}
+                    expected = os_ == "macOS" and signing(full)
+                    with self.subTest(path=path, context=full):
+                        self.assertEqual(
+                            evaluate(env["BUILD198X_MACOS_SIGNING"], full),
+                            "developer-id" if expected else "adhoc",
+                        )
+                        for name in SIGNING_SECRETS:
+                            self.assertEqual(
+                                evaluate(env[name], full),
+                                f"secret-{name}" if expected else "",
+                            )
 
     def test_publication_requires_success_not_a_skip(self) -> None:
         text = (ROOT / ".github/workflows/build198x-release.yml").read_text()
@@ -512,10 +586,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("python3 scripts/test-linux-packages.py", smoke)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SigningTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="build198x-sign-control-")
@@ -527,8 +597,22 @@ class SigningTests(unittest.TestCase):
             with self.subTest(target=target):
                 expected = "adhoc" if target.endswith("apple-darwin") else "none"
                 self.assertEqual(signing_mode(target, {}), expected)
-        with self.assertRaisesRegex(ValueError, "not set up yet"):
-            signing_mode(TARGETS[0], {"BUILD198X_MACOS_SIGNING": "developer-id"})
+        complete = {name: "set" for name in SIGNING_SECRETS}
+        developer = {"BUILD198X_MACOS_SIGNING": "developer-id"}
+        self.assertEqual(
+            signing_mode(TARGETS[0], {**developer, **complete}), "developer-id"
+        )
+        self.assertEqual(signing_mode(TARGETS[2], {**developer, **complete}), "none")
+        for name in SIGNING_SECRETS:
+            for missing in ({}, {name: ""}, {name: "  "}):
+                partial = {k: v for k, v in complete.items() if k != name}
+                with (
+                    self.subTest(secret=name, missing=missing),
+                    self.assertRaisesRegex(
+                        ValueError, f"missing signing secret {name}"
+                    ),
+                ):
+                    signing_mode(TARGETS[0], {**developer, **partial, **missing})
         with self.assertRaisesRegex(ValueError, "unknown macOS signing mode"):
             signing_mode(TARGETS[0], {"BUILD198X_MACOS_SIGNING": "anything"})
 
@@ -630,5 +714,19 @@ class SigningTests(unittest.TestCase):
             timeout=60,
         )
         check_signature(binary.read_bytes(), "adhoc")
-        with self.assertRaisesRegex(ValueError, "Gatekeeper result unexpected"):
+        with self.assertRaisesRegex(ValueError, "did not accept it as notarised"):
             check_signature(binary.read_bytes(), "developer-id")
+
+    @unittest.skipUnless(sys.platform == "darwin", "codesign and spctl are macOS tools")
+    def test_gatekeeper_acceptance_alone_is_not_notarisation(self) -> None:
+        # Gatekeeper accepts Apple's own binaries ("source=Apple System"), which
+        # are neither ad hoc nor notarised Developer ID, so both modes refuse.
+        apple = Path("/bin/ls").read_bytes()
+        with self.assertRaisesRegex(ValueError, "did not accept it as notarised"):
+            check_signature(apple, "developer-id")
+        with self.assertRaisesRegex(ValueError, "accepted an ad-hoc signature"):
+            check_signature(apple, "adhoc")
+
+
+if __name__ == "__main__":
+    unittest.main()
