@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.15...build198x-adf-v0.2.16) - 2026-11-30
+
+### Added
+
+- *(adf)* generate named checksum fixtures
+
 ## [0.2.14](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.13...build198x-adf-v0.2.14) - 2026-11-07
 
 ### Added
