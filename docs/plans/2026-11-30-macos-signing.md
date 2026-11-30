@@ -35,9 +35,10 @@ How it signs depends on the run:
   Application identity with the hardened runtime and a secure timestamp
   (`codesign --options runtime --timestamp`), then submit to Apple with
   `xcrun notarytool submit --wait` and fail the job unless Apple accepts.
-- **Pull-request runs**, which have no secrets: sign ad hoc (`codesign -s -`).
-  Every step except Apple's then runs on each PR (unpack, sign, repack,
-  re-hash, receipt, formula), so a broken pipeline fails before a release.
+- **Every other run** signs ad hoc (`codesign -s -`). Pull requests package
+  only the Linux targets, so the macOS path runs in a manual *Candidate
+  packages* run, which covers all five hosts: unpack, sign, repack, re-hash,
+  receipt, and the `codesign` and Gatekeeper checks.
 
 The certificate goes into a temporary keychain made for the job and deleted
 afterwards. No secret reaches a log, a receipt or an artifact.
@@ -49,10 +50,12 @@ afterwards. No secret reaches a log, a receipt or an artifact.
   also requires `spctl --assess --type execute` to accept it and the signing
   authority to be our Developer ID; that only passes once notarisation has
   succeeded. The control: an ad-hoc-signed binary must fail `spctl`.
-- **The Homebrew formula** must carry the signed archives' SHA-256. It's built
-  from the downloaded archives, but whether `dist` re-hashes them or trusts the
-  `.sha256` files isn't documented. The first PR run settles it, and a check
-  compares the formula's macOS checksums with the archives either way.
+- **The Homebrew formula** must carry the signed archives' SHA-256. Tested
+  locally with dist 0.34.0: dist builds the formula and `sha256.sum` from the
+  **manifest's** checksums, not from the archives or their `.sha256` files, so
+  signing updates all three. Release verification (`--check-formulae`)
+  requires the formulae and `sha256.sum` to name each archive's real SHA-256.
+  A candidate run builds its formula before signing, so it skips this check.
 - **The audit** (`audit-workflows.yml`) runs unchanged, and a release from this
   change must still produce byte-identical outputs on every host.
 

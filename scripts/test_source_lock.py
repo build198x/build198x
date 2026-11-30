@@ -31,20 +31,37 @@ from generate_release_workflow import (
 from release_dispatch import REPLACEMENTS
 from source_lock import (
     PACKAGES,
+    RECEIPT_SCHEMA,
     TARGETS,
     archive_records,
     build,
+    check_formulae,
+    check_signature,
     guarded_command,
     native_target,
     package_set,
+    read_executable,
     receipt_name,
     sha,
+    sign_archives,
+    signing_mode,
     source_identity,
     verify,
     verify_receipt,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+SIGNED = b"#fixture-signature"
+
+
+def fake_signer(path: Path, mode: str) -> None:
+    """Stands in for codesign: changes the bytes but keeps the Mach-O header."""
+    path.write_bytes(path.read_bytes() + SIGNED + mode.encode())
+
+
+def accept_signature(executable: bytes, mode: str) -> None:
+    if not executable.endswith(SIGNED + mode.encode()):
+        raise ValueError("fixture signature missing")
 
 
 def plan_for(target: str, packages: tuple[str, ...] = PACKAGES) -> dict[str, Any]:
@@ -212,9 +229,28 @@ class ProducerTests(unittest.TestCase):
         argv = self.command(
             "from pathlib import Path;print(Path('input.json').read_text())"
         )
-        receipts = build(self.root, target, manifest, dist, argv)
+        before = {
+            name: sha((dist / f"{name}-{target}.tar.xz").read_bytes())
+            for name in PACKAGES
+            if not target.endswith("msvc")
+        }
+        receipts = build(self.root, target, manifest, dist, argv, fake_signer)
         self.assertEqual(len(receipts), 2)
-        report = verify(self.root, target, manifest, dist)
+        if target.endswith("apple-darwin"):
+            plan_after = json.loads(manifest.read_text())
+            for name in PACKAGES:
+                archive = f"{name}-{target}.tar.xz"
+                now = sha((dist / archive).read_bytes())
+                self.assertNotEqual(now, before[name])
+                self.assertEqual(
+                    plan_after["artifacts"][archive]["checksums"]["sha256"], now
+                )
+            self.assertEqual({r["executable_signature"] for r in receipts}, {"adhoc"})
+        else:
+            self.assertEqual({r["executable_signature"] for r in receipts}, {"none"})
+        report = verify(
+            self.root, target, manifest, dist, signature_check=accept_signature
+        )
         self.assertTrue(report["verified"])
         self.assertEqual({r["package"] for r in report["receipts"]}, set(PACKAGES))
         with self.assertRaisesRegex(ValueError, "stale"):
@@ -223,12 +259,12 @@ class ProducerTests(unittest.TestCase):
         original = last.read_text()
         last.unlink()
         with self.assertRaises(FileNotFoundError):
-            verify(self.root, target, manifest, dist)
+            verify(self.root, target, manifest, dist, signature_check=accept_signature)
         changed = json.loads(original)
         changed["archive_sha256"] = "0" * 64
         last.write_text(json.dumps(changed))
         with self.assertRaisesRegex(ValueError, "archive_sha256 differs"):
-            verify(self.root, target, manifest, dist)
+            verify(self.root, target, manifest, dist, signature_check=accept_signature)
 
     def test_every_receipt_identity_must_match_observations(self) -> None:
         source = source_identity(self.root)
@@ -241,9 +277,10 @@ class ProducerTests(unittest.TestCase):
             "executable_sha256": sha(b"executable"),
         }
         receipt = {
-            "schema_version": 1,
+            "schema_version": RECEIPT_SCHEMA,
             "kind": "producer-source-lock",
             "signed": False,
+            "executable_signature": "adhoc",
             "compiled_dependency_graph": "unknown",
             "source_commit": source["commit"],
             **{
@@ -259,7 +296,7 @@ class ProducerTests(unittest.TestCase):
         }
         env = {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
         verify_receipt(json.loads(json.dumps(receipt)), artifact, source, env)
-        for version in (True, False, 1.0, 1.5, "1", None, [], {}, 0, 2):
+        for version in (True, False, 2.0, 1.5, "2", None, [], {}, 0, 1, 3):
             changed = json.loads(json.dumps({**receipt, "schema_version": version}))
             with (
                 self.subTest(schema_version=version),
@@ -477,3 +514,121 @@ class WorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SigningTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="build198x-sign-control-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_signing_mode_is_adhoc_on_macos_and_none_elsewhere(self) -> None:
+        for target in TARGETS:
+            with self.subTest(target=target):
+                expected = "adhoc" if target.endswith("apple-darwin") else "none"
+                self.assertEqual(signing_mode(target, {}), expected)
+        with self.assertRaisesRegex(ValueError, "not set up yet"):
+            signing_mode(TARGETS[0], {"BUILD198X_MACOS_SIGNING": "developer-id"})
+        with self.assertRaisesRegex(ValueError, "unknown macOS signing mode"):
+            signing_mode(TARGETS[0], {"BUILD198X_MACOS_SIGNING": "anything"})
+
+    def test_signing_repacks_and_moves_every_checksum(self) -> None:
+        for target in TARGETS[:2]:
+            with self.subTest(target=target):
+                dist = self.root / target
+                plan = plan_for(target)
+                write_archives(dist, target, plan)
+                # A second member must survive the repack untouched.
+                archive = dist / plan["releases"][0]["artifacts"][0]
+                with tarfile.open(archive) as source:
+                    entries = [
+                        (m, source.extractfile(m).read()) for m in source.getmembers()
+                    ]
+                with tarfile.open(archive, "w:xz") as rebuilt:
+                    for info, data in entries:
+                        rebuilt.addfile(info, io.BytesIO(data))
+                    extra = tarfile.TarInfo(f"{PACKAGES[0]}-{target}/README.md")
+                    extra.size = 6
+                    rebuilt.addfile(extra, io.BytesIO(b"hello\n"))
+                archive.with_name(archive.name + ".sha256").write_text(
+                    f"{sha(archive.read_bytes())} *{archive.name}\n"
+                )
+                manifest = self.root / f"{target}.json"
+                manifest.write_text(json.dumps(plan))
+                sign_archives(manifest, target, dist, "adhoc", fake_signer)
+                after = json.loads(manifest.read_text())
+                for spec in after["artifacts"]:
+                    raw = (dist / spec).read_bytes()
+                    self.assertEqual(
+                        after["artifacts"][spec]["checksums"]["sha256"], sha(raw)
+                    )
+                    line = (dist / (spec + ".sha256")).read_text().split()
+                    self.assertEqual(line[0], sha(raw))
+                    package = spec.split(f"-{target}")[0]
+                    self.assertTrue(
+                        read_executable(raw, package, target).endswith(
+                            SIGNED + b"adhoc"
+                        )
+                    )
+                with tarfile.open(archive) as signed:
+                    readme = signed.extractfile(f"{PACKAGES[0]}-{target}/README.md")
+                    self.assertEqual(readme.read(), b"hello\n")
+                self.assertEqual(len(archive_records(after, target, dist)), 2)
+
+    def test_signing_refuses_a_stale_checksum(self) -> None:
+        target = TARGETS[0]
+        dist = self.root / "stale"
+        plan = plan_for(target)
+        write_archives(dist, target, plan)
+        archive = dist / plan["releases"][0]["artifacts"][0]
+        archive.with_name(archive.name + ".sha256").write_text(
+            f"{'0' * 64}  {archive.name}\n"
+        )
+        manifest = self.root / "stale.json"
+        manifest.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "archive SHA-256 differs"):
+            sign_archives(manifest, target, dist, "adhoc", fake_signer)
+
+    def test_formulae_and_sums_must_name_the_real_archives(self) -> None:
+        target = TARGETS[0]
+        dist = self.root / "formulae"
+        plan = plan_for(target)
+        write_archives(dist, target, plan)
+
+        def write(formula_sha: dict[str, str], sums: dict[str, str]) -> None:
+            for name in PACKAGES:
+                archive = f"{name}-{target}.tar.xz"
+                (dist / f"{name}.rb").write_text(
+                    f'class Fixture < Formula\n  url "https://example.invalid/{archive}"\n'
+                    f'  sha256 "{formula_sha[archive]}"\nend\n'
+                )
+            # dist's own sha256.sum has blank lines; the check must cope.
+            (dist / "sha256.sum").write_text(
+                "\n"
+                + "".join(f"{value}  {archive}\n\n" for archive, value in sums.items())
+            )
+
+        real = {a: sha((dist / a).read_bytes()) for a in plan["artifacts"]}
+        write(real, real)
+        check_formulae(plan, target, dist)
+        stale = {a: "0" * 64 for a in real}
+        write(stale, real)
+        with self.assertRaisesRegex(ValueError, "formula SHA-256 differs"):
+            check_formulae(plan, target, dist)
+        write(real, stale)
+        with self.assertRaisesRegex(ValueError, "sha256.sum differs"):
+            check_formulae(plan, target, dist)
+
+    @unittest.skipUnless(sys.platform == "darwin", "codesign and spctl are macOS tools")
+    def test_gatekeeper_rejects_adhoc_and_the_check_says_so(self) -> None:
+        binary = self.root / "true"
+        binary.write_bytes(Path("/usr/bin/true").read_bytes())
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", str(binary)],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        check_signature(binary.read_bytes(), "adhoc")
+        with self.assertRaisesRegex(ValueError, "Gatekeeper result unexpected"):
+            check_signature(binary.read_bytes(), "developer-id")
