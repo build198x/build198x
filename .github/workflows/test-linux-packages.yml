@@ -96,8 +96,18 @@ jobs:
         run: |
           set -euo pipefail
           dist_version=$(awk -F'"' '/^cargo-dist-version/{print $2}' Cargo.toml)
-          curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${dist_version}/cargo-dist-installer.sh" -o "$RUNNER_TEMP/install-dist.sh"
-          sh "$RUNNER_TEMP/install-dist.sh"
+          # GitHub's release-asset links can arrive already expired (HTTP 618,
+          # jwt:expired), for the installer or the archive it fetches. Each
+          # attempt starts again from the release URL for a fresh link.
+          for attempt in 1 2 3 4 5; do
+            if curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/axodotdev/cargo-dist/releases/download/v${dist_version}/cargo-dist-installer.sh" -o "$RUNNER_TEMP/install-dist.sh" \
+              && sh "$RUNNER_TEMP/install-dist.sh"; then
+              exit 0
+            fi
+            echo "dist install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
       - name: Install pinned dist (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
