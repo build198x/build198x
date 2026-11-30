@@ -11,6 +11,7 @@ usage: prepare_inputs.py --code-samples DIR --asm PATH --out DIR
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -96,10 +97,14 @@ def basic_corpus(repo: Path, out: Path) -> dict:
         machine = MACHINE.search(text)
         if not rule or not machine:
             sys.exit(f"{makefile}: no `<out>: <in>.bas` rule with --machine")
+        # Normalise `unit/../../other/x.bas`: macOS and Linux resolve `..`
+        # through real folders, and a unit folder holding only a Makefile is
+        # not copied (artifacts drop empty folders), while Windows resolves it
+        # by text. make reads the same file from inside the real unit folder.
         folder = Path(makefile).parent
         units.append(
             {
-                "source": (folder / rule.group(2)).as_posix(),
+                "source": posixpath.normpath((folder / rule.group(2)).as_posix()),
                 "output": (folder / rule.group(1)).as_posix(),
                 "machine": machine.group(1),
             }
