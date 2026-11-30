@@ -1,0 +1,18 @@
+{
+  "sinclair-zx-spectrum": {
+    "programs": 35,
+    "ROM LIST matches source": 35,
+    "ROM LIST matches basic_rom.py": 35,
+    "no capture": 0,
+    "current-line marker seen": 0,
+    "problems": []
+  },
+  "commodore-c64": {
+    "programs": 44,
+    "ROM LIST matches source": 44,
+    "ROM LIST matches basic_rom.py": 44,
+    "no capture": 0,
+    "current-line marker seen": 0,
+    "problems": []
+  }
+}
