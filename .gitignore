@@ -10,4 +10,4 @@ a.out
 .vale/
 
 # Local producer-lock regression tests.
-/scripts/__pycache__/
+__pycache__/
