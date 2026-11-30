@@ -43,6 +43,10 @@ fn run(args: &[String]) -> ExitCode {
             println!("{}", top_usage());
             ExitCode::SUCCESS
         }
+        Some("--version" | "-V") => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         Some("master") => cmd_master(&args[1..]),
         Some("create") => cmd_create(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
@@ -1251,7 +1255,7 @@ fn top_usage() -> String {
      \x20 build198x-adf manifest <disk.adf>                 emit canonical provenance JSON\n\
      \x20 build198x-adf mutate <disk.adf> <mutation> -o <out.adf>  write a negative-test fixture\n\n\
      Every verb takes --format text|json (default text). Run `<verb> --help`\n\
-     for the verb's own options."
+     for the verb's own options, or `--version` for the tool's version."
         .to_owned()
 }
 
