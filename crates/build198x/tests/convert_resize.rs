@@ -20,11 +20,10 @@ fn checkerboard_downsample_averages_in_linear_light() {
         ],
     };
     let out = box_resample(&src, 1, 1);
-    for ch in 0..3 {
+    for (ch, value) in out.pixels[0].iter().enumerate() {
         assert!(
-            (out.pixels[0][ch] - 0.5).abs() < 1e-6,
-            "channel {ch} = {} not ~0.5",
-            out.pixels[0][ch]
+            (value - 0.5).abs() < 1e-6,
+            "channel {ch} = {value} not ~0.5"
         );
     }
 }
@@ -109,7 +108,7 @@ fn upscale_uses_the_box_filter_without_panic() {
     assert_eq!(out.pixels[0], [0.0, 0.0, 0.0]);
     assert_eq!(out.pixels[4], [1.0, 1.0, 1.0]);
     // Middle dest pixel spans the source boundary: exact 50/50 mix.
-    for ch in 0..3 {
-        assert!((out.pixels[2][ch] - 0.5).abs() < 1e-6);
+    for value in out.pixels[2] {
+        assert!((value - 0.5).abs() < 1e-6);
     }
 }
