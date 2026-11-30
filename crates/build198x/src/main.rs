@@ -1442,6 +1442,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
     let mut name: Option<String> = None;
     let mut protect = 0;
     let mut fs = adf::FileSystem::Ofs;
+    let mut force = false;
     let mut geometry = adf::DD;
     let mut i = 0;
     while i < args.len() {
@@ -1454,6 +1455,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
             "--ofs" => fs = adf::FileSystem::Ofs,
             "--dd" => geometry = adf::DD,
             "--hd" => geometry = adf::HD,
+            "--force" => force = true,
             "-o" | "--output" => {
                 i += 1;
                 match args.get(i) {
@@ -1542,6 +1544,14 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
             "build198x adf: {out_path} is the executable being mastered; write to another path"
         );
         return ExitCode::from(1);
+    }
+    // Replacing a disk needs --force, as with image and tape outputs.
+    if !force && Path::new(out_path).symlink_metadata().is_ok() {
+        eprintln!(
+            "build198x adf: {} exists (pass --force to replace it)",
+            Path::new(out_path).display()
+        );
+        return ExitCode::from(5);
     }
     if let Err(e) = write_atomic(Path::new(out_path), &img) {
         eprintln!("build198x adf: {e}");
@@ -2020,6 +2030,7 @@ fn adf_create(args: &[String]) -> ExitCode {
     let mut bootable = false;
     let mut startup: Option<String> = None;
     let mut fs = adf::FileSystem::Ofs;
+    let mut force = false;
     let mut geometry = adf::DD;
 
     let mut i = 0;
@@ -2033,6 +2044,7 @@ fn adf_create(args: &[String]) -> ExitCode {
             "--ofs" => fs = adf::FileSystem::Ofs,
             "--dd" => geometry = adf::DD,
             "--hd" => geometry = adf::HD,
+            "--force" => force = true,
             "--bootable" => bootable = true,
             "--label" => {
                 i += 1;
@@ -2122,6 +2134,14 @@ fn adf_create(args: &[String]) -> ExitCode {
     if aliases_input(Path::new(&out_path), &hosts) {
         eprintln!("build198x adf: {out_path} is a file being added; write to another path");
         return ExitCode::from(1);
+    }
+    // Replacing a disk needs --force, as with image and tape outputs.
+    if !force && Path::new(&out_path).symlink_metadata().is_ok() {
+        eprintln!(
+            "build198x adf: {} exists (pass --force to replace it)",
+            Path::new(&out_path).display()
+        );
+        return ExitCode::from(5);
     }
     if let Err(e) = write_atomic(Path::new(&out_path), &img) {
         eprintln!("build198x adf: {e}");
@@ -2426,7 +2446,7 @@ fn adf_master_usage() -> String {
     format!(
         "{name} adf master — master a hunk executable into a bootable Amiga floppy\n\n\
          usage:\n\
-         \x20 {name} adf [master] <exe> -o <out.adf> [--volume <label>] [--name <file>] [--ffs] [--hd]\n\n\
+         \x20 {name} adf [master] <exe> -o <out.adf> [--volume <label>] [--name <file>] [--ffs] [--hd] [--force]\n\n\
          Writes an `.adf` that boots straight into the program. OFS is the\n\
          default (boots on a bare A500/KS1.3); --ffs is denser but needs\n\
          KS2.0+. The disk is an 880K DD floppy unless --hd asks for a 1760K\n\
@@ -2439,6 +2459,7 @@ fn adf_master_usage() -> String {
          \x20 --protect <rwed>      executable permissions (default: rwed)\n\
          \x20 --ofs | --ffs         filesystem (default: --ofs; --ffs needs KS2.0+)\n\
          \x20 --dd | --hd           density (default: --dd, 880K; --hd is 1760K, needs an HD drive)\n\
+         \x20 --force               replace an existing disk (refused without it)\n\
          \x20 --format <fmt>        output format: text (default) or json",
         name = env!("CARGO_PKG_NAME")
     )
@@ -2461,6 +2482,7 @@ fn adf_verb_usage(verb: &str) -> String {
              \x20 --startup <cmd>      write s/startup-sequence running <cmd> (implies --bootable)\n\
              \x20 --ofs | --ffs        filesystem (default: --ofs; --ffs needs KS2.0+)\n\
              \x20 --dd | --hd          density (default: --dd, 880K; --hd is 1760K, needs an HD drive)\n\
+             \x20 --force              replace an existing disk (refused without it)\n\
              \x20 --format <fmt>       output format: text (default) or json"
         ),
         "verify" => format!(

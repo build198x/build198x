@@ -28,9 +28,10 @@ cargo install build198x-adf
 ```sh
 # master a hunk executable into a bootable disk (OFS boots on a bare A500/KS1.3):
 build198x-adf mygame -o mygame.adf
-build198x-adf mygame -o mygame.adf --protect e   # execute-only, matching `protect +e`
-build198x-adf mygame -o mygame.adf --ffs      # FFS: denser, needs Kickstart 2.0+
-build198x-adf mygame -o mygame.adf --hd       # 1760K high-density disk; needs an HD drive
+build198x-adf mygame -o mygame.adf --force       # replace the disk the line above made
+build198x-adf mygame -o locked.adf --protect e   # execute-only, matching `protect +e`
+build198x-adf mygame -o mygame-ffs.adf --ffs      # FFS: denser, needs Kickstart 2.0+
+build198x-adf mygame -o mygame-hd.adf --hd       # 1760K high-density disk; needs an HD drive
 
 # build an arbitrary volume — files, directories, bootable or not:
 build198x-adf create data.adf --label Data --add readme.txt --add logo.iff=art/logo.iff --mkdir docs
@@ -48,7 +49,9 @@ build198x-adf extract mygame.adf s/startup-sequence -o startup.txt
 ```
 
 Output is human-readable by default. Pass `--format json` on any verb for a
-single machine-readable line. `master` and `create` write disks atomically.
+single machine-readable line. `master` and `create` write disks atomically,
+and replace an existing disk only when given `--force`. An input is never
+replaced, even with `--force`.
 
 ## Verbs
 
