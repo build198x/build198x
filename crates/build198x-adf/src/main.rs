@@ -338,6 +338,12 @@ fn cmd_master(args: &[String]) -> ExitCode {
         }
     };
 
+    if aliases_input(Path::new(out_path), &[exe_path]) {
+        eprintln!(
+            "build198x-adf: {out_path} is the executable being mastered; write to another path"
+        );
+        return ExitCode::from(1);
+    }
     if let Err(e) = write_atomic(Path::new(out_path), &img) {
         eprintln!("build198x-adf: {e}");
         return ExitCode::from(1);
@@ -946,6 +952,11 @@ fn cmd_create(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
 
+    let hosts: Vec<&str> = adds.iter().map(|(host, _)| host.as_str()).collect();
+    if aliases_input(Path::new(&out_path), &hosts) {
+        eprintln!("build198x-adf: {out_path} is a file being added; write to another path");
+        return ExitCode::from(1);
+    }
     if let Err(e) = write_atomic(Path::new(&out_path), &img) {
         eprintln!("build198x-adf: {e}");
         return ExitCode::from(1);
@@ -1336,6 +1347,20 @@ fn usage() -> String {
 }
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Whether writing `output` would replace one of `inputs`. Canonical paths
+/// catch other spellings of the same file and a symlink to it.
+fn aliases_input<P: AsRef<Path>>(output: &Path, inputs: &[P]) -> bool {
+    let Ok(output) = output.canonicalize() else {
+        return false;
+    };
+    inputs.iter().any(|input| {
+        input
+            .as_ref()
+            .canonicalize()
+            .is_ok_and(|input| input == output)
+    })
+}
 
 /// Write `bytes` to `path` atomically: a temp file in the same directory, then
 /// a rename. A failed write leaves nothing behind.

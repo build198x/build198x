@@ -632,6 +632,19 @@ fn process_file(
 ) -> (FileEntry, Option<ResolvedPalette>) {
     let mut entry = FileEntry::new(input);
 
+    for target in std::iter::once(native_out).chain(preview_out) {
+        if aliases_input(target, &a.inputs) {
+            entry.error = Some((
+                "io",
+                format!(
+                    "output {} is also an input; write to another path",
+                    target.display()
+                ),
+            ));
+            return (entry, None);
+        }
+    }
+
     // No-clobber check first, before any conversion work.
     if !a.force {
         let mut targets: Vec<&Path> = vec![native_out];
@@ -844,6 +857,21 @@ fn gif_is_animated(bytes: &[u8]) -> bool {
         return false;
     };
     decoder.into_frames().take(2).filter_map(Result::ok).count() > 1
+}
+
+/// Whether writing `output` would replace one of `inputs`. Canonical paths
+/// catch other spellings of the same file and a symlink to it. `--force`
+/// replaces an existing output; it never licenses destroying an input.
+fn aliases_input<P: AsRef<Path>>(output: &Path, inputs: &[P]) -> bool {
+    let Ok(output) = output.canonicalize() else {
+        return false;
+    };
+    inputs.iter().any(|input| {
+        input
+            .as_ref()
+            .canonicalize()
+            .is_ok_and(|input| input == output)
+    })
 }
 
 /// Write `bytes` to `path` atomically: temp file in the destination
@@ -1509,6 +1537,12 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         }
     };
 
+    if aliases_input(Path::new(out_path), &[exe_path]) {
+        eprintln!(
+            "build198x adf: {out_path} is the executable being mastered; write to another path"
+        );
+        return ExitCode::from(1);
+    }
     if let Err(e) = write_atomic(Path::new(out_path), &img) {
         eprintln!("build198x adf: {e}");
         return ExitCode::from(1);
@@ -2084,6 +2118,11 @@ fn adf_create(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
 
+    let hosts: Vec<&str> = adds.iter().map(|(host, _)| host.as_str()).collect();
+    if aliases_input(Path::new(&out_path), &hosts) {
+        eprintln!("build198x adf: {out_path} is a file being added; write to another path");
+        return ExitCode::from(1);
+    }
     if let Err(e) = write_atomic(Path::new(&out_path), &img) {
         eprintln!("build198x adf: {e}");
         return ExitCode::from(1);
@@ -2981,6 +3020,13 @@ fn basic_command(args: &[String]) -> ExitCode {
         }
     };
 
+    if aliases_input(out, &[in_path]) {
+        eprintln!(
+            "build198x basic: {} is the listing being built; write to another path",
+            out.display()
+        );
+        return ExitCode::from(1);
+    }
     if let Err(e) = write_atomic(out, &built.bytes) {
         eprintln!("build198x basic: {e}");
         return ExitCode::from(1);
