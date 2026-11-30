@@ -508,3 +508,116 @@ fn data_mutations_refuse_unsuitable_selections() {
         assert!(!f.0.join("out.adf").exists());
     }
 }
+
+#[test]
+fn extension_mutations_damage_only_the_last_extension_block() {
+    for (tag, geometry, filesystem) in [("dd", DD, FileSystem::Ofs), ("hd", HD, FileSystem::Ffs)] {
+        let mut volume = Volume::new("Fixture", filesystem);
+        volume.set_geometry(geometry);
+        volume
+            .add_file("big.bin", &[b'y'; 40_000])
+            .expect("add file");
+        volume
+            .add_file("huge.bin", &[b'z'; 80_000])
+            .expect("add file");
+        volume.add_file("small.bin", b"small\n").expect("add file");
+        let source = volume.build().expect("source image");
+        let f = Fixture::new(&format!("extension-{tag}"));
+        std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+        let disk = Disk::open(&source).expect("source opens");
+        let blocks = (source.len() / 512) as u32;
+        let huge = disk
+            .inspect("huge.bin")
+            .expect("path exists")
+            .file
+            .expect("a file");
+        assert!(
+            huge.extension_blocks.len() >= 2,
+            "huge.bin needs two extension blocks"
+        );
+
+        for path in ["big.bin", "huge.bin"] {
+            let file = disk
+                .inspect(path)
+                .expect("path exists")
+                .file
+                .expect("a file");
+            let last = *file.extension_blocks.last().expect("an extension block");
+            for (name, reason, repaired) in [
+                ("extension-checksum", "extension-block checksum", false),
+                ("extension-loop", "extension chain loop", true),
+                ("extension-range", "block pointer out of range", true),
+            ] {
+                let output = format!("{name}-{path}.adf");
+                let run = f.run(&[
+                    "mutate",
+                    "source.adf",
+                    name,
+                    "--path",
+                    path,
+                    "-o",
+                    &output,
+                    "--format",
+                    "json",
+                ]);
+                assert!(run.status.success(), "{tag} {name} {path}: {run:?}");
+                let receipt = String::from_utf8(run.stdout).expect("JSON receipt");
+                for field in [
+                    format!("\"block\":{last}"),
+                    format!("\"checksum_repaired\":{repaired}"),
+                ] {
+                    assert!(receipt.contains(&field), "missing {field}: {receipt}");
+                }
+
+                let mutant = f.read(&output);
+                let start = last as usize * 512;
+                let changed = differing(&source, &mutant);
+                assert!(!changed.is_empty(), "{tag} {name} {path}");
+                assert!(
+                    changed.iter().all(|&at| (start..start + 512).contains(&at)),
+                    "{tag} {name} {path} changed {changed:?}"
+                );
+                let fixture = Disk::open(&mutant).expect("fixture opens");
+                assert!(
+                    matches!(fixture.verify(), Err(Error::Corrupt { what }) if what == reason),
+                    "{tag} {name} {path}"
+                );
+                let problems = fixture.check().problems;
+                let expected = match name {
+                    "extension-checksum" => matches!(
+                        problems.as_slice(),
+                        [Problem::Checksum { block, what: "extension", .. }] if *block == last
+                    ),
+                    "extension-loop" => {
+                        problems
+                            == vec![Problem::Cycle {
+                                block: last,
+                                what: "extension",
+                            }]
+                    }
+                    _ => matches!(
+                        problems.as_slice(),
+                        [Problem::BlockOutOfRange { block, from, what: "extension" }]
+                            // check() attributes every pointer in a file's
+                            // extension chain to the file's header block.
+                            if *block == blocks && *from == file.header_block
+                    ),
+                };
+                assert!(expected, "{tag} {name} {path}: {problems:?}");
+            }
+        }
+
+        let refused = f.run(&[
+            "mutate",
+            "source.adf",
+            "extension-loop",
+            "--path",
+            "small.bin",
+            "-o",
+            "out.adf",
+        ]);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("has no extension block"));
+        assert!(!f.0.join("out.adf").exists());
+    }
+}

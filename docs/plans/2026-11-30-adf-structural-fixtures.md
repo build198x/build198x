@@ -45,12 +45,15 @@ a measurement differs, the test records the measured set and the PR says why.
 | OFS data | `data-owner --path P` | first data block names the wrong header | filesystem structure | InvalidField(header key) |
 | OFS data | `data-sequence --path P` | first data block's sequence number off by one | filesystem structure | InvalidField(sequence) |
 | OFS data | `data-next --path P` | first data block's next pointer cut to 0 | filesystem structure | DataChainMismatch, ShortFile |
-| Extension | `extension-checksum --path P` | flip first extension block's checksum | extension-block checksum | Checksum(extension) |
-| Extension | `extension-loop --path P` | first extension block links to itself | extension chain loop | Cycle(extension) |
-| Extension | `extension-range --path P` | first extension block links past the disk | block pointer out of range | BlockOutOfRange(extension) |
+| Extension | `extension-checksum --path P` | flip last extension block's checksum | extension-block checksum | Checksum(extension) |
+| Extension | `extension-loop --path P` | last extension block links to itself | extension chain loop | Cycle(extension) |
+| Extension | `extension-range --path P` | last extension block links past the disk | block pointer out of range | BlockOutOfRange(extension) |
 
 `root-type` from #11's list is left out: `root-checksum` already covers the
 root block, and nothing downstream has asked for a type fault.
+
+The extension mutations damage a file's last extension block, so no later
+extension block is cut off.
 
 The hash-chain mutations accept only the last entry in a chain. Replacing a
 non-zero link would also cut off the entries after it, which is a second fault.
