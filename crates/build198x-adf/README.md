@@ -87,6 +87,9 @@ tools that should reject it.
 | `root-checksum` | root block checksum | root checksum |
 | `bitmap-checksum` | bitmap block checksum | bitmap checksum |
 | `bitmap-free --path P` | P's header block marked free in the bitmap | filesystem structure |
+| `header-checksum --path P` | P's header block checksum | header checksum |
+| `hash-chain-loop --path P` | P's hash-chain link points back at P | directory cycle |
+| `hash-chain-range --path P` | P's hash-chain link points past the end of the disk | block pointer out of range |
 
 A `*-checksum` mutation flips the low bit of that checksum and keeps every
 other byte. The other mutations change one field and repair the checksum of
@@ -95,7 +98,9 @@ exact problem.
 
 The source must pass `verify`. Before writing, the tool confirms the result
 fails `verify` with the reason above and `check` with only the intended
-problem. Give each fixture a new destination path. The source and any
+problem. The hash-chain mutations need P to be the last entry in its chain,
+because changing a non-zero link would also lose the entries after it. Give
+each fixture a new destination path. The source and any
 existing destination are kept intact.
 
 The receipt reports both SHA-256 hashes, the Amiga path (`null` in JSON for

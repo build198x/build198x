@@ -1266,8 +1266,8 @@ fn verb_usage(verb: &str) -> String {
              Mutations: {}\n\n\
              A *-checksum mutation breaks only that checksum. The others change one\n\
              structural field and repair the checksum, so only the structural check\n\
-             fails. bitmap-free needs --path. The source must pass verification and\n\
-             the output path must be new.",
+             fails. Every mutation except boot-, root- and bitmap-checksum needs\n\
+             --path. The source must pass verification and the output path must be new.",
             fixture::names()
         ),
         "create" => "build198x-adf create — build an ADF volume from files and directories\n\n\

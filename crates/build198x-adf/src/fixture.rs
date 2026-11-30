@@ -66,6 +66,32 @@ const MUTATIONS: &[Mutation] = &[
         problems: &["allocated but free"],
         apply: bitmap_free,
     },
+    Mutation {
+        name: "header-checksum",
+        needs_path: true,
+        checksum_repaired: false,
+        verify: "header checksum",
+        problems: &["checksum (header)"],
+        apply: header_checksum,
+    },
+    Mutation {
+        name: "hash-chain-loop",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "directory cycle",
+        // check() keeps one visited set for the whole walk, so a link back to
+        // a header it has seen is a directory cycle, never a hash-chain one.
+        problems: &["cycle (directory)"],
+        apply: hash_chain_loop,
+    },
+    Mutation {
+        name: "hash-chain-range",
+        needs_path: true,
+        checksum_repaired: true,
+        verify: "block pointer out of range",
+        problems: &["block out of range (hash chain)"],
+        apply: hash_chain_range,
+    },
 ];
 
 /// The mutation names, in table order, for usage text.
@@ -319,6 +345,59 @@ fn bitmap_free(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
         old,
         new,
     })
+}
+
+fn header_checksum(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let header = entry_block(image, path)?;
+    flip_low_bit(image, header, 20)
+}
+
+fn hash_chain_loop(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let header = entry_block(image, path)?;
+    relink_hash_chain(image, header, header)
+}
+
+fn hash_chain_range(image: &mut [u8], path: Option<&str>) -> Result<Change, String> {
+    let header = entry_block(image, path)?;
+    let blocks = u32::try_from(image.len() / BLOCK_BYTES)
+        .map_err(|_| "the image is too large for a block pointer".to_owned())?;
+    relink_hash_chain(image, header, blocks)
+}
+
+/// Point an entry's hash-chain link (the fourth longword from the end of its
+/// header) at `target`, then repair the header checksum.
+///
+/// Only the last entry in a chain is accepted: replacing a non-zero link
+/// would also cut off the entries after it, a second fault in another layer.
+fn relink_hash_chain(image: &mut [u8], header: u32, target: u32) -> Result<Change, String> {
+    let offset = header as usize * BLOCK_BYTES + BLOCK_BYTES - 16;
+    let old = read_u32(image, offset);
+    if old != 0 {
+        return Err(format!(
+            "the selected entry's hash chain continues to block {old}; \
+             select the last entry in that chain"
+        ));
+    }
+    write_u32(image, offset, target);
+    repair_checksum(image, header, 20);
+    Ok(Change {
+        block: header,
+        offset,
+        old,
+        new: target,
+    })
+}
+
+/// The header block of the file or directory `path` names; the root is refused.
+fn entry_block(image: &[u8], path: Option<&str>) -> Result<u32, String> {
+    let path = path.ok_or("this mutation needs --path")?;
+    let disk = Disk::open(image).map_err(|error| error.to_string())?;
+    let provenance = disk.inspect(path).map_err(|error| error.to_string())?;
+    provenance
+        .components
+        .last()
+        .map(|c| c.header_block)
+        .ok_or_else(|| "select a file or directory, not the root".to_owned())
 }
 
 /// The header block `path` names. An empty path or `/` names the root.
