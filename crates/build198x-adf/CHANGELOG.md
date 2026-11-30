@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.0...build198x-adf-v0.3.1) - 2026-11-30
+
+### Added
+
+- sign and notarise the macOS downloads
+
 ## [0.3.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.18...build198x-adf-v0.3.0) - 2026-11-30
 
 ### Changed
