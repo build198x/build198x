@@ -1,4 +1,4 @@
-use format198x_commodore_amiga_adf::{DD, Disk, Error, FileSystem, HD, Volume};
+use format198x_commodore_amiga_adf::{DD, Disk, Error, FileSystem, HD, Problem, Volume};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -117,4 +117,140 @@ fn mutation_refuses_existing_destinations_and_invalid_sources() {
     let bad_name = f.run(&["mutate", "source.adf", "unknown", "-o", "fixture.adf"]);
     assert_eq!(bad_name.status.code(), Some(2), "{bad_name:?}");
     assert!(!f.0.join("fixture.adf").exists());
+}
+
+/// A DD/OFS and an HD/FFS source, each holding `docs/note.txt`.
+fn sources() -> Vec<(&'static str, Vec<u8>)> {
+    [("dd", DD, FileSystem::Ofs), ("hd", HD, FileSystem::Ffs)]
+        .into_iter()
+        .map(|(tag, geometry, filesystem)| {
+            let mut volume = Volume::new("Fixture", filesystem);
+            volume.set_geometry(geometry);
+            volume.add_dir("docs").expect("add directory");
+            volume
+                .add_file("docs/note.txt", b"hello amiga\n")
+                .expect("add file");
+            (tag, volume.build().expect("source image"))
+        })
+        .collect()
+}
+
+/// Byte offsets where two equal-length images differ.
+fn differing(a: &[u8], b: &[u8]) -> Vec<usize> {
+    a.iter()
+        .zip(b)
+        .enumerate()
+        .filter_map(|(at, (x, y))| (x != y).then_some(at))
+        .collect()
+}
+
+#[test]
+fn bitmap_checksum_breaks_only_the_bitmap_checksum() {
+    for (tag, source) in sources() {
+        let f = Fixture::new(&format!("bitmap-checksum-{tag}"));
+        std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+        let bitmap = Disk::open(&source)
+            .and_then(|disk| disk.volume_provenance())
+            .expect("provenance")
+            .bitmap_blocks[0];
+        let run = f.run(&["mutate", "source.adf", "bitmap-checksum", "-o", "out.adf"]);
+        assert!(run.status.success(), "{run:?}");
+
+        let mutant = f.read("out.adf");
+        let offset = bitmap as usize * 512;
+        assert_eq!(differing(&source, &mutant), vec![offset + 3]);
+        let disk = Disk::open(&mutant).expect("fixture opens");
+        assert!(matches!(
+            disk.verify(),
+            Err(Error::Corrupt {
+                what: "bitmap checksum"
+            })
+        ));
+        assert!(matches!(
+            disk.check().problems.as_slice(),
+            [Problem::Checksum { block, what: "bitmap", .. }] if *block == bitmap
+        ));
+    }
+}
+
+#[test]
+fn bitmap_free_frees_exactly_the_selected_header_block() {
+    for (tag, source) in sources() {
+        let f = Fixture::new(&format!("bitmap-free-{tag}"));
+        std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+        let disk = Disk::open(&source).expect("source opens");
+        let bitmap = disk.volume_provenance().expect("provenance").bitmap_blocks[0];
+        for path in ["docs/note.txt", "docs"] {
+            let header = disk
+                .inspect(path)
+                .expect("path exists")
+                .components
+                .last()
+                .expect("a component")
+                .header_block;
+            let output = format!("{}.adf", path.replace('/', "-"));
+            let run = f.run(&[
+                "mutate",
+                "source.adf",
+                "bitmap-free",
+                "--path",
+                path,
+                "-o",
+                &output,
+                "--format",
+                "json",
+            ]);
+            assert!(run.status.success(), "{run:?}");
+            let receipt = String::from_utf8(run.stdout).expect("JSON receipt");
+            for field in [
+                format!("\"path\":\"{path}\""),
+                format!("\"block\":{bitmap}"),
+                "\"checksum_repaired\":true".to_owned(),
+            ] {
+                assert!(receipt.contains(&field), "missing {field}: {receipt}");
+            }
+
+            let mutant = f.read(&output);
+            // One allocation longword and the bitmap checksum, nothing else.
+            let changed = differing(&source, &mutant);
+            assert!(!changed.is_empty() && changed.len() <= 8, "{changed:?}");
+            let block_start = bitmap as usize * 512;
+            assert!(
+                changed
+                    .iter()
+                    .all(|&at| (block_start..block_start + 512).contains(&at))
+            );
+            let fixture = Disk::open(&mutant).expect("fixture opens");
+            assert!(matches!(
+                fixture.verify(),
+                Err(Error::Corrupt {
+                    what: "filesystem structure"
+                })
+            ));
+            assert_eq!(
+                fixture.check().problems,
+                vec![Problem::AllocatedButFree { block: header }]
+            );
+        }
+    }
+}
+
+#[test]
+fn path_selectors_are_required_where_needed_and_refused_elsewhere() {
+    let f = Fixture::new("selectors");
+    let (_, source) = sources().remove(0);
+    std::fs::write(f.0.join("source.adf"), &source).expect("write source");
+    for (args, code) in [
+        (vec!["bitmap-free"], 2),
+        (vec!["bitmap-checksum", "--path", "docs"], 2),
+        (vec!["bitmap-free", "--path", "missing"], 1),
+    ] {
+        let mut full = vec!["mutate", "source.adf"];
+        full.extend(args);
+        full.extend(["-o", "fixture.adf"]);
+        let output = f.run(&full);
+        assert_eq!(output.status.code(), Some(code), "{full:?}: {output:?}");
+        assert!(!f.0.join("fixture.adf").exists());
+    }
+    assert_eq!(f.read("source.adf"), source);
 }

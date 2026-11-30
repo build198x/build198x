@@ -71,22 +71,37 @@ single machine-readable line. `master` and `create` write disks atomically.
 - **`manifest <disk.adf>`** — canonical, schema-versioned provenance JSON;
   `inspect` is an alias.
 
-## Checksum fixtures
+## Corruption fixtures
 
 ```sh
 build198x-adf mutate mygame.adf boot-checksum -o bad-boot.adf --format json
-build198x-adf mutate mygame.adf root-checksum -o bad-root.adf
+build198x-adf mutate mygame.adf bitmap-free --path c/run -o bad-bitmap.adf
 ```
 
-Each mutation flips the low bit of the named checksum and keeps every other
-byte. The source must pass `verify`. The standalone tool confirms that the
-result fails at the named checksum before writing it. Give each fixture a new
-destination path. The source and any existing destination are kept intact.
+`mutate` writes a copy of a disk with one named structure damaged, for testing
+tools that should reject it.
 
-The receipt reports both SHA-256 hashes, the affected block, the zero-based
-byte offset in the image, and the old and new big-endian 32-bit checksum
-values. These two mutations cover the whole volume, so the Amiga path is
-`null` in JSON. JSON records `checksum_repaired: false`.
+| Mutation | Damage | `verify` reports |
+|---|---|---|
+| `boot-checksum` | boot block checksum | boot checksum |
+| `root-checksum` | root block checksum | root checksum |
+| `bitmap-checksum` | bitmap block checksum | bitmap checksum |
+| `bitmap-free --path P` | P's header block marked free in the bitmap | filesystem structure |
+
+A `*-checksum` mutation flips the low bit of that checksum and keeps every
+other byte. The other mutations change one field and repair the checksum of
+each block they touch, so only the structural check fails; `check` names the
+exact problem.
+
+The source must pass `verify`. Before writing, the tool confirms the result
+fails `verify` with the reason above and `check` with only the intended
+problem. Give each fixture a new destination path. The source and any
+existing destination are kept intact.
+
+The receipt reports both SHA-256 hashes, the Amiga path (`null` in JSON for
+whole-volume mutations), the affected block, the zero-based byte offset in
+the image, the old and new big-endian 32-bit values of the changed field, and
+whether a checksum was repaired.
 
 Use these deliberately malformed images as targeted regression fixtures.
 Keep fuzzing to explore failures outside the named cases.
