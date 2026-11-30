@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16](https://github.com/build198x/build198x/compare/build198x-v0.2.15...build198x-v0.2.16) - 2026-11-30
+
+### Changed
+
+- No change in behaviour. This release keeps `build198x` in step with
+  `build198x-adf` 0.2.16. It is built with Rust 1.100.1 and the Spectrum TAP
+  library 0.2; `build198x tape` output is byte-for-byte unchanged.
+
 ## [0.2.15](https://github.com/build198x/build198x/compare/build198x-v0.2.14...build198x-v0.2.15) - 2026-11-07
 
 ### Added
