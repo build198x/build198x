@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.2](https://github.com/build198x/build198x/compare/build198x-v0.3.1...build198x-v0.3.2) - 2026-11-30
 
-### Fixed
+### Added
 
-- publish the signed macOS binaries that 0.3.1 never released
+- The first release with signed macOS binaries. They are signed with a
+  Developer ID and notarised by Apple, so a copy downloaded from the Releases
+  page runs without a Gatekeeper warning. 0.3.1 was meant to ship them, but its
+  release stopped before publishing any binaries. The tool behaves exactly as
+  in 0.3.0. ([#116](https://github.com/build198x/build198x/issues/116))
 
 ## [0.3.1](https://github.com/build198x/build198x/compare/build198x-v0.3.0...build198x-v0.3.1) - 2026-11-30
 
