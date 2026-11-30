@@ -11,11 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- *(adf)* generate extension-block corruption fixtures
-- *(adf)* generate OFS data-block corruption fixtures
-- *(adf)* generate directory hash-chain corruption fixtures
-- *(adf)* generate bitmap corruption fixtures
-- *(adf)* report the tool's version with --version
+- `mutate` can now damage every structure an ADF verifier checks, not just the
+  boot and root checksums. New mutations, most selected with `--path`:
+  `bitmap-checksum`, `bitmap-free`, `header-checksum`, `hash-chain-loop`,
+  `hash-chain-range`, `data-checksum`, `data-owner`, `data-sequence`,
+  `data-next`, `extension-checksum`, `extension-loop` and `extension-range`.
+  A `*-checksum` mutation breaks only that checksum. The others change one
+  field and repair the checksum, so only the structural check fails. See the
+  README for what each one does and what `verify` reports.
+  ([#101](https://github.com/build198x/build198x/pull/101),
+  [#102](https://github.com/build198x/build198x/pull/102),
+  [#103](https://github.com/build198x/build198x/pull/103),
+  [#104](https://github.com/build198x/build198x/pull/104))
+- `build198x-adf --version` (or `-V`) prints the tool's version.
+  ([#99](https://github.com/build198x/build198x/pull/99))
+
+### Changed
+
+- Every mutation, including `boot-checksum` and `root-checksum`, must now fail
+  `check` with exactly the intended problem before it is written. A fault that
+  spills into another part of the disk is refused.
 
 ## [0.2.16](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.15...build198x-adf-v0.2.16) - 2026-11-30
 
