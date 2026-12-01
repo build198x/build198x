@@ -9,9 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.3...build198x-adf-v0.4.0) - 2026-12-01
 
+### Changed
+
+- **Breaking:** every verb now exits with the same code for the same kind of
+  failure, matching `build198x`, so a script can act on the code alone.
+  `build198x-adf --help` prints the table:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | success |
+  | 1 | a check ran and said no: `verify` found damage, or `basic lint` found listings unlike LIST |
+  | 2 | usage or argument error |
+  | 3 | an input is missing, unreadable or in the wrong format |
+  | 4 | the input is valid, but the output can't be built from it |
+  | 5 | the output exists (without `--force`) or can't be written |
+  | 6 | some inputs of a batch succeeded and some failed (`image`) |
+
+  These codes moved, all from 1:
+  - a missing input or a corrupt disk exits 3;
+  - a full disk, a path that isn't on the disk, or a `mutate` fixture that
+    can't be made from the disk you gave exits 4;
+  - an output that exists, can't be written or names one of the inputs
+    exits 5;
+  - a name AmigaDOS refuses exits 2.
+
+  `verify` still exits 1 for a damaged disk. ([#114](https://github.com/build198x/build198x/issues/114))
+
 ### Added
 
-- [**breaking**] exit with one code per kind of failure, in every command
+- `mutate --force` replaces an existing output. Without it, `mutate` refuses
+  with exit 5 and names `--force`. It never replaces the source disk, even
+  with `--force`. ([#114](https://github.com/build198x/build198x/issues/114))
 
 ## [0.3.3](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.2...build198x-adf-v0.3.3) - 2026-12-01
 
