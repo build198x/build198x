@@ -1,5 +1,10 @@
 # One exit code per kind of failure (#114)
 
+**Status: done.** Shipped in 0.4.0 (#131, #133); #114 is closed. The
+curriculum's Makefiles delete a BASIC output before rebuilding it
+(code198x/code-samples#485), and the lessons that rebuild by hand mention
+`--force` (code198x/website#1457).
+
 Every command in `build198x` and `build198x-adf` exits with the same code for
 the same kind of failure, so a script wrapping several commands can act on
 the code alone. Agreed with Steve on 2026-12-01: `image`'s documented table,
