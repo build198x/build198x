@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.3...build198x-adf-v0.4.0) - 2026-12-01
+
+### Added
+
+- [**breaking**] exit with one code per kind of failure, in every command
+
 ## [0.3.3](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.2...build198x-adf-v0.3.3) - 2026-12-01
 
 ### Added
