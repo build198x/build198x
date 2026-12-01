@@ -17,9 +17,10 @@ brew install build198x/tap/build198x-adf
 
 Supports ARM64 and x86-64 Linux, Apple Silicon and Intel macOS.
 
-The macOS binaries are signed with a Developer ID and notarised by Apple, so a
-copy downloaded from the [Releases page](https://github.com/build198x/build198x/releases)
-runs without a Gatekeeper warning.
+The macOS binaries on the [Releases page](https://github.com/build198x/build198x/releases)
+are signed with a Developer ID and notarised by Apple. Run a downloaded binary
+from Terminal: macOS won't open a downloaded command-line binary from Finder,
+however it is signed.
 
 Or build from source:
 

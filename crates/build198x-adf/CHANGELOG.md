@@ -12,18 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The first release with signed macOS binaries. They are signed with a
-  Developer ID and notarised by Apple, so a copy downloaded from the Releases
-  page runs without a Gatekeeper warning. 0.3.1 and 0.3.2 were meant to ship
-  them, but neither release published any binaries. The tool behaves exactly
-  as in 0.3.0. ([#116](https://github.com/build198x/build198x/issues/116))
+  Developer ID and notarised by Apple. Run a downloaded binary from Terminal:
+  macOS won't open a downloaded command-line binary from Finder, however it
+  is signed. 0.3.1 and 0.3.2 were meant to ship them, but neither release
+  published any binaries. The tool behaves exactly as in 0.3.0. ([#116](https://github.com/build198x/build198x/issues/116))
 
 ## [0.3.2](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.1...build198x-adf-v0.3.2) - 2026-11-30
 
 ### Added
 
 - The first release with signed macOS binaries. They are signed with a
-  Developer ID and notarised by Apple, so a copy downloaded from the Releases
-  page runs without a Gatekeeper warning. 0.3.1 was meant to ship them, but its
+  Developer ID and notarised by Apple. 0.3.1 was meant to ship them, but its
   release stopped before publishing any binaries. The tool behaves exactly as
   in 0.3.0. ([#116](https://github.com/build198x/build198x/issues/116))
 
@@ -35,8 +34,7 @@ ship with 0.3.3.
 
 ### Added
 
-- The macOS binaries are signed with a Developer ID and notarised by Apple, so
-  a copy downloaded from the Releases page runs without a Gatekeeper warning.
+- The macOS binaries are signed with a Developer ID and notarised by Apple.
   Apple can't attach its approval to a bare command-line binary, so macOS
   checks it online the first time the binary runs. Homebrew and installer
   users were never blocked and notice no change.
