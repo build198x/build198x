@@ -114,8 +114,19 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^cargo-dist-version = "([^"]+)"').Matches.Groups[1].Value
           if (-not $version) { throw 'Missing pinned cargo-dist version' }
-          Invoke-WebRequest "https://github.com/axodotdev/cargo-dist/releases/download/v$version/cargo-dist-installer.ps1" -OutFile "$env:RUNNER_TEMP/install-dist.ps1"
-          & "$env:RUNNER_TEMP/install-dist.ps1"
+          # GitHub's release-asset links can arrive already expired (HTTP 618,
+          # jwt:expired). Each attempt starts again from the release URL.
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+              Invoke-WebRequest "https://github.com/axodotdev/cargo-dist/releases/download/v$version/cargo-dist-installer.ps1" -OutFile "$env:RUNNER_TEMP/install-dist.ps1"
+              & "$env:RUNNER_TEMP/install-dist.ps1"
+              exit 0
+            } catch {
+              Write-Warning "dist install attempt $attempt failed: $_"
+            }
+            Start-Sleep -Seconds (15 * $attempt)
+          }
+          exit 1
       - name: Check manual dispatch guards
         if: inputs.plan == ''
         run: python scripts/test_release_dispatch.py
