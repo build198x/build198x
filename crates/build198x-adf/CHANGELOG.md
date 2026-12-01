@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release stopped before publishing any binaries. The tool behaves exactly as
   in 0.3.0. ([#116](https://github.com/build198x/build198x/issues/116))
 
+No binaries were published for 0.3.2 either: the binaries were built, signed
+and checked, but GitHub refused the final publishing step. The signed binaries
+ship with 0.3.3.
+
 ## [0.3.1](https://github.com/build198x/build198x/compare/build198x-adf-v0.3.0...build198x-adf-v0.3.1) - 2026-11-30
 
 ### Added
@@ -30,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No binaries were published for 0.3.1: a release check failed on Windows and
 stopped the release before anything shipped. The source crate is on crates.io
-as usual. The signed binaries ship with 0.3.2.
+as usual. The signed binaries ship with 0.3.3.
 
 ## [0.3.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.2.18...build198x-adf-v0.3.0) - 2026-11-30
 
