@@ -23,7 +23,10 @@ from unittest import mock
 from generate_release_workflow import (
     BUILD,
     BUILD_STEP,
+    CREATE_FLAGS,
     GUARDED_BUILD,
+    LATEST_CREATE_FLAGS,
+    LATEST_ENV,
     PERMISSIVE,
     RECOVERY_RUNNER,
     REQUIRED,
@@ -446,7 +449,11 @@ class WorkflowTests(unittest.TestCase):
 
     def test_full_generation_transform_and_drift(self) -> None:
         text = (ROOT / ".github/workflows/build198x-release.yml").read_text()
-        original = original_installs(text)
+        original = (
+            original_installs(text)
+            .replace(LATEST_ENV, "")
+            .replace(LATEST_CREATE_FLAGS, CREATE_FLAGS)
+        )
         for old, new, _ in reversed(REPLACEMENTS):
             original = original.replace(new, old)
         original = (
@@ -532,6 +539,33 @@ class WorkflowTests(unittest.TestCase):
                                 evaluate(env[name], full),
                                 f"secret-{name}" if expected else "",
                             )
+
+    def test_only_the_full_tool_takes_the_latest_badge(self) -> None:
+        text = (ROOT / ".github/workflows/build198x-release.yml").read_text()
+        expression = re.search(
+            r'^          LATEST_FLAG: "\$\{\{ (.*) \}\}"$', text, re.MULTILINE
+        )[1]
+        python = (
+            expression.replace("needs.plan.outputs.tag", "tag")
+            .replace("startsWith", "starts_with")
+            .replace("&&", "and")
+            .replace("||", "or")
+        )
+        for tag, flag in [
+            ("build198x-adf-v0.4.0", "--latest=false"),
+            ("build198x-v0.4.0", ""),
+            ("mediaspec198x-v0.2.0", ""),
+        ]:
+            with self.subTest(tag=tag):
+                self.assertEqual(
+                    eval(
+                        python,
+                        {"__builtins__": {}, "starts_with": str.startswith},
+                        {"tag": tag},
+                    ),
+                    flag,
+                )
+        self.assertIn("$PRERELEASE_FLAG $LATEST_FLAG --title", text)
 
     def test_publication_requires_success_not_a_skip(self) -> None:
         text = (ROOT / ".github/workflows/build198x-release.yml").read_text()
