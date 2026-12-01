@@ -1,5 +1,12 @@
 # Sign and notarise the macOS binaries (#116)
 
+**Status: done.** Shipped in 0.3.3 (#121, #122, #125, #127, #128, #130), and
+#116 is closed. Step 3 changed: double-clicking a downloaded command-line
+binary in Finder is refused whatever its signature (1Password's notarised
+`op` too), and the maintainer's Terminal skips Gatekeeper, so #116 closed on
+Gatekeeper's own verdict (`Notarized Developer ID`) instead. The README says
+to run a downloaded binary from Terminal.
+
 The macOS release binaries are only ad-hoc signed, so Gatekeeper refuses to
 open a copy downloaded in a browser. Steve's paid Apple Developer Program
 membership, as Account Holder, can issue the Developer ID certificate that
