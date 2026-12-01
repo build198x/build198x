@@ -402,7 +402,7 @@ fn build_refuses_a_listing_that_fails_lint() {
             "a.tap",
         ],
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 3);
     assert!(
         err.contains("a.bas:1:1: listing-form: LIST shows `  10 PRINT CHR$ (147)`"),
         "{err}"
@@ -426,7 +426,7 @@ fn build_refuses_a_statement_that_does_not_start_with_a_keyword() {
             "a.tap",
         ],
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 3);
     assert!(err.contains("a.bas:2:6: statement-keyword:"), "{err}");
     assert!(!err.contains(": listing-form:"), "{err}");
     assert!(!dir.path().join("a.tap").exists());

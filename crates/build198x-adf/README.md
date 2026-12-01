@@ -79,6 +79,21 @@ replaced, even with `--force`.
 - **`manifest <disk.adf>`** — canonical, schema-versioned provenance JSON;
   `inspect` is an alias.
 
+## Exit codes
+
+Every verb uses the same codes as `build198x`, so a script can act on the code
+alone. `build198x-adf --help` prints the table.
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | A check ran and said no: `verify` found damage, or `basic lint` found listings unlike what LIST shows. |
+| 2 | Usage or argument error. |
+| 3 | An input is missing, unreadable or in the wrong format (including a corrupt disk, or BASIC that won't build). |
+| 4 | The input is valid, but the output can't be built from it: the disk is full, the CODE runs past RAM, the path isn't on the disk. |
+| 5 | The output exists and `--force` wasn't given, or it can't be written. |
+| 6 | Some inputs of a batch succeeded and some failed (`image`). |
+
 ## Corruption fixtures
 
 ```sh
@@ -117,9 +132,9 @@ problem. The hash-chain mutations need P to be the last entry in its chain,
 because changing a non-zero link would also lose the entries after it. The
 `data-*` mutations need an OFS disk (FFS data blocks have no header) and a
 file with data; `data-next` needs at least two data blocks. The `extension-*`
-mutations need a file with an extension block (more than 72 data blocks). Give
-each fixture a new destination path. The source and any
-existing destination are kept intact.
+mutations need a file with an extension block (more than 72 data blocks). An
+existing destination is replaced only with `--force`, and the source never
+is.
 
 The receipt reports both SHA-256 hashes, the Amiga path (`null` in JSON for
 whole-volume mutations), the affected block, the zero-based byte offset in

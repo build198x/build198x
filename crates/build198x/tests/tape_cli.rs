@@ -185,21 +185,23 @@ fn refusals_keep_inputs_and_any_existing_output() {
         "the same inputs give the same tape"
     );
 
-    // Content refusals (exit 4) leave the existing tape alone.
-    for extra in [
-        vec!["--force", "--entry", "40000"],
-        vec!["--force", "--model", "16k"],
+    // Refusals leave the existing tape alone: an entry outside the CODE is
+    // an argument error (2), CODE past the 16K's RAM can't be built (4).
+    for (extra, code) in [
+        (vec!["--force", "--entry", "40000"], 2),
+        (vec!["--force", "--model", "16k"], 4),
     ] {
         let out = f.master(&extra);
-        assert_eq!(out.status.code(), Some(4), "{extra:?}: {}", stderr(&out));
+        assert_eq!(out.status.code(), Some(code), "{extra:?}: {}", stderr(&out));
         assert_eq!(f.read("out.tap"), original, "{extra:?}");
     }
+    // A SCREEN$ of the wrong length is an input in the wrong format (3).
     std::fs::write(f.0.join("short.scr"), [0u8; 100]).expect("screen");
     assert_eq!(
         f.master(&["--force", "--screen", "short.scr"])
             .status
             .code(),
-        Some(4)
+        Some(3)
     );
 
     // An unreadable input is exit 3.

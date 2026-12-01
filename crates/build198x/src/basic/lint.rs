@@ -160,10 +160,7 @@ fn numbered_lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 fn at_line(index: usize, message: String) -> Error {
-    Error {
-        line: index + 1,
-        message,
-    }
+    Error::input(index + 1, message)
 }
 
 /// `listing-form`: a line that is not what LIST prints for it. The whole

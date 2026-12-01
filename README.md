@@ -67,7 +67,8 @@ build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 `--machine` picks the machine (`sinclair-zx-spectrum` or `commodore-c64`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
-Spectrum, a `.prg` at `$0801` for the C64.
+Spectrum, a `.prg` at `$0801` for the C64. An existing output is replaced
+only with `--force`; a Makefile rule can start with `rm -f $@` instead.
 
 **The listed form.** A source file is written exactly as the machine's own
 `LIST` command would display it, line by line. That is the binding rule (see
@@ -135,6 +136,22 @@ Select **Loader** on a cold-booted +3 with this disk in drive A. The route uses
 normal ROM file loading; it does not execute custom boot-sector code. Existing
 output needs `--force`; invalid input leaves it intact. Other geometries,
 EDSK writing, writeback and general CP/M editing are outside this command.
+
+## Exit codes
+
+Every command, in `build198x` and `build198x-adf` alike, exits with the same
+code for the same kind of failure, so a script can act on the code alone.
+`build198x --help` prints the table.
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | A check ran and said no: `verify` found damage, or `basic lint` found listings unlike what LIST shows. |
+| 2 | Usage or argument error. |
+| 3 | An input is missing, unreadable or in the wrong format (including a corrupt disk, or BASIC that won't build). |
+| 4 | The input is valid, but the output can't be built from it: the disk is full, the CODE runs past RAM, the path isn't on the disk. |
+| 5 | The output exists and `--force` wasn't given, or it can't be written. |
+| 6 | Some inputs of a batch succeeded and some failed (`image`). |
 
 ## The roster and the gate
 

@@ -79,6 +79,51 @@ pub struct Error {
     pub line: usize,
     /// What is wrong, without the line number.
     pub message: String,
+    /// Which kind of problem it is, so a command can choose its exit code.
+    pub kind: Kind,
+}
+
+/// Which kind of problem stopped a build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// An option's value is out of range or contradicts another option.
+    Argument,
+    /// A listing or other input can't be used as it is.
+    Input,
+    /// The inputs are usable, but the result doesn't fit.
+    Build,
+}
+
+impl Error {
+    /// A problem with an input, at `line` (0 when not about one line).
+    #[must_use]
+    pub fn input(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+            kind: Kind::Input,
+        }
+    }
+
+    /// A problem with an option's value.
+    #[must_use]
+    pub fn argument(message: impl Into<String>) -> Self {
+        Self {
+            line: 0,
+            message: message.into(),
+            kind: Kind::Argument,
+        }
+    }
+
+    /// Usable inputs whose result doesn't fit.
+    #[must_use]
+    pub fn build(message: impl Into<String>) -> Self {
+        Self {
+            line: 0,
+            message: message.into(),
+            kind: Kind::Build,
+        }
+    }
 }
 
 impl core::fmt::Display for Error {
@@ -95,19 +140,13 @@ impl std::error::Error for Error {}
 
 impl From<format198x_sinclair_zx_spectrum_bas::ListingError> for Error {
     fn from(e: format198x_sinclair_zx_spectrum_bas::ListingError) -> Self {
-        Self {
-            line: e.line,
-            message: e.message,
-        }
+        Self::input(e.line, e.message)
     }
 }
 
 impl From<format198x_commodore_c64_bas::ListingError> for Error {
     fn from(e: format198x_commodore_c64_bas::ListingError) -> Self {
-        Self {
-            line: e.line,
-            message: e.message,
-        }
+        Self::input(e.line, e.message)
     }
 }
 
@@ -125,19 +164,14 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
             let program = format198x_sinclair_zx_spectrum_bas::tokenise_listing(source)?;
             // The tokeniser caps a program at 36 KiB, so this cannot fail;
             // it is checked rather than cast all the same.
-            let length = u16::try_from(program.bytes.len()).map_err(|_| Error {
-                line: 0,
-                message: "BASIC program too large for a tape header".to_owned(),
-            })?;
+            let length = u16::try_from(program.bytes.len())
+                .map_err(|_| Error::input(0, "BASIC program too large for a tape header"))?;
             // Each stored line starts with its number, big-endian; the
             // tokeniser refuses an empty program, so the first line exists.
             let first = match program.bytes.as_slice() {
                 [hi, lo, ..] => u16::from_be_bytes([*hi, *lo]),
                 _ => {
-                    return Err(Error {
-                        line: 0,
-                        message: "Enter at least one numbered BASIC line".to_owned(),
-                    });
+                    return Err(Error::input(0, "Enter at least one numbered BASIC line"));
                 }
             };
             let start = if autorun { first } else { NO_AUTORUN };

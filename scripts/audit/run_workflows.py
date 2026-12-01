@@ -448,13 +448,28 @@ def failure_handling(au: Audit) -> None:
         "none",
     ]
 
-    # An existing output: image, tape and adf refuse without --force (#113);
-    # basic documents that it replaces one, so a Makefile can rebuild in place.
+    # An existing output: every command refuses it without --force (#113,
+    # and #114 for basic).
     (o / "existing.tap").write_bytes(b"keep")
     refuses(
         "failure.tape refuses an existing output",
         tape + ["-o", "existing.tap"],
         o / "existing.tap",
+        {5},
+    )
+    (o / "existing-basic.tap").write_bytes(b"keep")
+    refuses(
+        "failure.basic refuses an existing output",
+        [
+            au.b,
+            "basic",
+            str(sp / "loader.bas"),
+            "--machine",
+            "sinclair-zx-spectrum",
+            "-o",
+            "existing-basic.tap",
+        ],
+        o / "existing-basic.tap",
         {5},
     )
     (o / "existing.scr").write_bytes(b"keep")
@@ -499,7 +514,7 @@ def failure_handling(au: Audit) -> None:
         "failure.image refuses its own input (--force)",
         image + ["-o", str(png), "--force"],
         png,
-        {1, 5},
+        {5},
         sp / "loading-screen.png",
     )
     refuses(
@@ -514,21 +529,21 @@ def failure_handling(au: Audit) -> None:
             str(listing),
         ],
         listing,
-        {1, 2},
+        {5},
         sp / "loader.bas",
     )
     refuses(
         "failure.adf refuses its own input",
         [au.b, "adf", str(exe), "-o", str(exe)],
         exe,
-        {1, 2},
+        {5},
         am / "signal",
     )
     refuses(
         "failure.build198x-adf refuses its own input",
         [au.adf, "master", str(exe), "-o", str(exe)],
         exe,
-        {1, 2},
+        {5},
         am / "signal",
     )
 

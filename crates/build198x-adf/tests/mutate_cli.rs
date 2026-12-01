@@ -101,7 +101,7 @@ fn mutation_refuses_existing_destinations_and_invalid_sources() {
     std::fs::write(f.0.join("existing.adf"), b"keep").expect("write existing output");
     for existing in ["source.adf", "existing.adf"] {
         let output = f.run(&["mutate", "source.adf", "root-checksum", "-o", existing]);
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
     }
     assert_eq!(f.read("source.adf"), source);
     assert_eq!(f.read("existing.adf"), b"keep");
@@ -110,7 +110,7 @@ fn mutation_refuses_existing_destinations_and_invalid_sources() {
     bad[DD.root_block() as usize * 512 + 23] ^= 1;
     std::fs::write(f.0.join("bad.adf"), bad).expect("write corrupt source");
     let output = f.run(&["mutate", "bad.adf", "boot-checksum", "-o", "fixture.adf"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("source failed verification") && stderr.contains("root checksum"));
     assert!(!f.0.join("fixture.adf").exists());
@@ -247,7 +247,7 @@ fn path_selectors_are_required_where_needed_and_refused_elsewhere() {
     for (args, code) in [
         (vec!["bitmap-free"], 2),
         (vec!["bitmap-checksum", "--path", "docs"], 2),
-        (vec!["bitmap-free", "--path", "missing"], 1),
+        (vec!["bitmap-free", "--path", "missing"], 4),
     ] {
         let mut full = vec!["mutate", "source.adf"];
         full.extend(args);
@@ -369,7 +369,7 @@ fn hash_chain_mutations_refuse_the_root_and_inner_chain_entries() {
             "-o",
             "out.adf",
         ]);
-        assert_eq!(output.status.code(), Some(1), "{name} {path}: {output:?}");
+        assert_eq!(output.status.code(), Some(4), "{name} {path}: {output:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(reason),
             "{output:?}"
@@ -500,7 +500,7 @@ fn data_mutations_refuse_unsuitable_selections() {
         ("ofs.adf", "data-next", "one.bin", "needs at least 2"),
     ] {
         let output = f.run(&["mutate", disk, name, "--path", path, "-o", "out.adf"]);
-        assert_eq!(output.status.code(), Some(1), "{name} {path}: {output:?}");
+        assert_eq!(output.status.code(), Some(4), "{name} {path}: {output:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(reason),
             "{output:?}"
@@ -616,7 +616,7 @@ fn extension_mutations_damage_only_the_last_extension_block() {
             "-o",
             "out.adf",
         ]);
-        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert_eq!(refused.status.code(), Some(4), "{refused:?}");
         assert!(String::from_utf8_lossy(&refused.stderr).contains("has no extension block"));
         assert!(!f.0.join("out.adf").exists());
     }

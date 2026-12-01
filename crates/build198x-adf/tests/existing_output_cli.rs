@@ -89,7 +89,7 @@ fn force_never_replaces_an_input() {
     let mut args = verb("master");
     args.extend(["game", "-o", "game", "--force"]);
     let refused = f.run(&args);
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(5), "{refused:?}");
     assert_eq!(f.read("game"), game);
 }
 

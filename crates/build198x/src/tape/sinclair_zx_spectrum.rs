@@ -146,8 +146,6 @@ pub struct Built {
 /// loader to `CLEAR` beneath it (or, for an authored loader, inside the
 /// loader itself), and a loader that fails lint or tokenising.
 pub fn build(options: &Options<'_>) -> Result<Built, Error> {
-    let fail = |message: String| Error { line: 0, message };
-
     let card;
     let (screen, test_card) = match options.screen {
         Some(bytes) => (bytes, false),
@@ -157,21 +155,24 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         }
     };
     if screen.len() != scr::FILE_LEN {
-        return Err(fail(format!(
-            "a SCREEN$ is {} bytes; this one is {}",
-            scr::FILE_LEN,
-            screen.len()
-        )));
+        return Err(Error::input(
+            0,
+            format!(
+                "a SCREEN$ is {} bytes; this one is {}",
+                scr::FILE_LEN,
+                screen.len()
+            ),
+        ));
     }
 
     let load = u32::from(options.load_address);
     let length = options.code.len();
     if length == 0 {
-        return Err(fail("the CODE is empty".to_owned()));
+        return Err(Error::input(0, "the CODE is empty"));
     }
     let end = load.saturating_add(u32::try_from(length).unwrap_or(u32::MAX));
     if end > options.model.ram_end() {
-        return Err(fail(format!(
+        return Err(Error::build(format!(
             "{length} bytes of CODE at {load} end at {}, past the {} Spectrum's last RAM address {}",
             end - 1,
             options.model.id().to_uppercase(),
@@ -179,7 +180,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         )));
     }
     let code_length = u16::try_from(length).map_err(|_| {
-        fail(format!(
+        Error::build(format!(
             "{length} bytes of CODE is more than a tape block holds"
         ))
     })?;
@@ -193,18 +194,18 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         } => {
             for (what, value) in [("border", border), ("paper", paper), ("ink", ink)] {
                 if value > 7 {
-                    return Err(fail(format!("{what} colour {value} is not 0–7")));
+                    return Err(Error::argument(format!("{what} colour {value} is not 0–7")));
                 }
             }
             let entry = entry.unwrap_or(options.load_address);
             if u32::from(entry) < load || u32::from(entry) >= end {
-                return Err(fail(format!(
+                return Err(Error::argument(format!(
                     "entry {entry} is outside the CODE, which occupies {load}–{}",
                     end - 1
                 )));
             }
             let clear = options.load_address.checked_sub(1).ok_or_else(|| {
-                fail("the CODE cannot load at address 0, which is ROM".to_owned())
+                Error::argument("the CODE cannot load at address 0, which is ROM")
             })?;
             (
                 generated_loader(border, paper, ink, clear, entry),
@@ -217,10 +218,10 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
 
     let findings = lint::check(Machine::SinclairZxSpectrum, &loader_source)?;
     if let Some(first) = findings.first() {
-        return Err(Error {
-            line: first.line,
-            message: format!("{}: {}", first.rule, first.message),
-        });
+        return Err(Error::input(
+            first.line,
+            format!("{}: {}", first.rule, first.message),
+        ));
     }
     let loader = basic::build(
         Machine::SinclairZxSpectrum,
@@ -230,7 +231,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     )?;
     let autorun = loader
         .autorun
-        .ok_or_else(|| fail("the BASIC loader does not run itself".to_owned()))?;
+        .ok_or_else(|| Error::input(0, "the BASIC loader does not run itself"))?;
 
     let floor = match options.loader {
         Loader::Generated { .. } => minimum_load_address(loader.program_length),
@@ -243,7 +244,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
             Loader::Generated { .. } => "the loader needs memory below it to CLEAR and LOAD",
             Loader::Authored(_) => "it would overwrite the BASIC loader",
         };
-        return Err(fail(format!(
+        return Err(Error::build(format!(
             "CODE at {load} is too low: {why}; load it at {floor} or above"
         )));
     }
