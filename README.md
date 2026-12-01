@@ -28,23 +28,64 @@ build198x tape   --machine <id> --code <bin> --load-address <n> -o <out.tap>  # 
 
 Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), and [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md).
 
-## Homebrew
+## Install
 
-On macOS (Apple Silicon or Intel) and Linux (ARM64 or x86-64):
+Every route below installs the full `build198x`. The ADF-only tool follows.
+
+**macOS or Linux, with Homebrew** (Apple Silicon or Intel Macs, ARM64 or
+x86-64 Linux):
 
 ```sh
 brew install build198x/tap/build198x
 ```
 
-## Install
-
-Prebuilt binaries for each release are on the [Releases page](https://github.com/build198x/build198x/releases) (built by cargo-dist). The macOS binaries are signed with a Developer ID and notarised by Apple. Run a downloaded binary from Terminal: macOS won't open a downloaded command-line binary from Finder, however it is signed. The full `build198x` binary is distributed there. The lean ADF-only binary is also published to crates.io:
+**macOS or Linux, without Homebrew.** The installer puts `build198x` in
+`~/.cargo/bin` (or `$CARGO_HOME/bin`) and adds that folder to your `PATH`:
 
 ```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/build198x/build198x/releases/latest/download/build198x-installer.sh | sh
+```
+
+**Windows (x64).** In PowerShell. The installer puts `build198x.exe` in
+`%USERPROFILE%\.cargo\bin` and adds that folder to your `PATH`, so open a new
+terminal afterwards:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/build198x/build198x/releases/latest/download/build198x-installer.ps1 | iex"
+```
+
+**By hand.** The [latest release](https://github.com/build198x/build198x/releases/latest)
+has one archive per system, each with a `.sha256` file to check it against:
+
+| System | Archive |
+|---|---|
+| Windows, x64 | `build198x-x86_64-pc-windows-msvc.zip` |
+| macOS, Apple Silicon | `build198x-aarch64-apple-darwin.tar.xz` |
+| macOS, Intel | `build198x-x86_64-apple-darwin.tar.xz` |
+| Linux, x86-64 | `build198x-x86_64-unknown-linux-gnu.tar.xz` |
+| Linux, ARM64 | `build198x-aarch64-unknown-linux-gnu.tar.xz` |
+
+Unpack it and move `build198x` (`build198x.exe` on Windows) into a folder on
+your `PATH`. The macOS binaries are signed with a Developer ID and notarised by
+Apple. Run a downloaded binary from Terminal: macOS won't open a downloaded
+command-line binary from Finder, however it is signed.
+
+Check it works with `build198x --version`.
+
+### The ADF-only tool
+
+`build198x-adf` is the `adf` command on its own, for when Amiga disks are all
+you need. Install it with Homebrew or from crates.io:
+
+```sh
+brew install build198x/tap/build198x-adf
 cargo install build198x-adf
 ```
 
-Its command surface mirrors `build198x adf` and adds a `manifest` verb for canonical provenance JSON:
+[Its releases](https://github.com/build198x/build198x/releases?q=build198x-adf)
+carry the same kinds of archives and installers as the full tool's.
+
+Its verbs mirror `build198x adf`, plus `manifest` for canonical provenance JSON and `mutate` for corruption fixtures:
 
 ```sh
 build198x-adf mygame -o mygame.adf
