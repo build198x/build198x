@@ -1,6 +1,6 @@
 # Decision: a tile converter, NES first — Dash's rebuild opens the tilemap lane
 
-**Status:** Proposed 2026-12-01, for Steve's approval with the [plan](../docs/plans/2026-12-01-nes-tiles.md).
+**Status:** Active. Approved by Steve on 2026-12-01 with the [plan](../docs/plans/2026-12-01-nes-tiles.md).
 
 **Date:** 2026-12-01.
 
