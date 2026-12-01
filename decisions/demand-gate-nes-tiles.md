@@ -1,4 +1,4 @@
-# Decision: the NES tile converter — Dash's rebuild opens the tilemap lane
+# Decision: a tile converter, NES first — Dash's rebuild opens the tilemap lane
 
 **Status:** Proposed 2026-12-01, for Steve's approval with the [plan](../docs/plans/2026-12-01-nes-tiles.md).
 
@@ -6,10 +6,10 @@
 
 ## The decision
 
-Build198x's next tool is a **tile converter for the NES**, `build198x tiles`.
+Build198x's next tool is a **tile converter**, `build198x tiles`, with the **NES as its first machine**. Its core is generic: tile shape, pixel encoding, palettes, palette regions, map entries, flips and sprite rules come from machine profiles in `mediaspec198x`. Other tile machines join by adding a profile.
 
 - **Input:** PNG art, either whole screens, sets of 16×16 blocks, sprite sheets or fonts, plus a file that declares the palettes as NES colour numbers.
-- **Output:** one shared pattern table (`.chr`), nametables with attribute tables (`.nam`), the palette RAM image (`.pal`), block tables, an assembler include of tile and block numbers, and a JSON report.
+- **Output, for the NES:** one shared pattern table (`.chr`), nametables with attribute tables (`.nam`), the palette RAM image (`.pal`), block tables, an assembler include of tile and block numbers, and a JSON report.
 
 It refuses any input that breaks the hardware's limits, and says why.
 
@@ -35,10 +35,12 @@ Issue: [build198x/build198x#136](https://github.com/build198x/build198x/issues/1
 - **No quantising and no dithering.** Art is drawn to fit. Converting a photograph into NES limits is a separate tool, behind its own gate.
 - **No inferred palettes.** Working palettes out from the art can come later, behind its own gate.
 - **No stage maps yet.** Converting a stage from a PNG is real demand from the Dash plan's final unit, but its data format is fixed by Dash's step 4. It follows as its own slice.
-- **NROM-shaped output:** one 8 KB pattern table. Bank switching belongs to a later game's gate.
+- **NROM-shaped output** for the NES: one 8 KB pattern table. Bank switching belongs to a later game's gate.
+- **One machine ships: the NES.** A Master System profile exists for tests only, to keep the core generic. `--machine` refuses it, and every other tile machine, until its own demand fires.
 
 ## Drift triggers
 
 - **"Guess the colour number from RGB"** — no. Palettes are declared, because the RGB interpretation can't tell `$20` from `$30`.
 - **"Emit `.byte` source instead of binaries"** — outputs are native memory images that Asm198x includes with `.incbin`. The include file carries only symbol values.
+- **"Add an NES special case to the core"** — no. Put it in the profile, or extend the model with a new axis.
 - **"Quietly drop tiles or colours to fit the budget"** — refuse and report. Learners must see why their art doesn't fit.
