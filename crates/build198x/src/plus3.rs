@@ -23,21 +23,23 @@ pub struct Built {
 /// # Errors
 /// Rejects lint/tokenisation errors, empty CODE, ROM placement and overflow.
 pub fn build(source: &str, code: &[u8], load_address: u16) -> Result<Built, Error> {
-    let error = |message: String| Error { line: 0, message };
+    if code.is_empty() {
+        return Err(Error::input(0, "the CODE is empty"));
+    }
     let findings = lint::check(Machine::SinclairZxSpectrum, source)?;
     if let Some(first) = findings.first() {
-        return Err(Error {
-            line: first.line,
-            message: format!("{}: {}", first.rule, first.message),
-        });
+        return Err(Error::input(
+            first.line,
+            format!("{}: {}", first.rule, first.message),
+        ));
     }
     let program = format198x_sinclair_zx_spectrum_bas::tokenise_listing(source)?;
     let autorun = match program.bytes.as_slice() {
         [hi, lo, ..] => u16::from_be_bytes([*hi, *lo]),
-        _ => return Err(error("BASIC loader is empty".into())),
+        _ => return Err(Error::input(0, "BASIC loader is empty")),
     };
-    let loader = plus3::basic(&program.bytes, autorun).map_err(error)?;
-    let code = plus3::code(code, load_address).map_err(error)?;
+    let loader = plus3::basic(&program.bytes, autorun).map_err(Error::build)?;
+    let code = plus3::code(code, load_address).map_err(Error::build)?;
     let bytes = plus3::master(&[
         File {
             name: "DISK",
@@ -48,7 +50,7 @@ pub fn build(source: &str, code: &[u8], load_address: u16) -> Result<Built, Erro
             bytes: &code,
         },
     ])
-    .map_err(error)?;
+    .map_err(Error::build)?;
     Ok(Built {
         bytes,
         autorun,

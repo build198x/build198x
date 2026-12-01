@@ -116,23 +116,39 @@ fn refuses_what_it_cannot_extract_without_writing_anything() {
     let f = Fixture::new("refuse");
     f.write("d.adf", &disk(FileSystem::Ffs));
     f.write("junk.adf", b"not a disk");
-    for (args, needle) in [
-        (vec!["d.adf", "Docs/Missing", "-o", "out"], "Docs/Missing"),
+    // A path the disk lacks is 4, a disk that can't be read is 3, and an
+    // output that can't be written is 5.
+    for (args, code, needle) in [
+        (
+            vec!["d.adf", "Docs/Missing", "-o", "out"],
+            4,
+            "Docs/Missing",
+        ),
         (
             vec!["d.adf", "Docs/Guides", "-o", "out"],
+            4,
             "is a directory, not a file",
         ),
-        (vec!["d.adf", "Empty/inside", "-o", "out"], "Empty/inside"),
-        (vec!["d.adf", "", "-o", "out"], "is a directory, not a file"),
-        (vec!["junk.adf", "Empty", "-o", "out"], "junk.adf"),
-        (vec!["absent.adf", "Empty", "-o", "out"], "absent.adf"),
+        (
+            vec!["d.adf", "Empty/inside", "-o", "out"],
+            4,
+            "Empty/inside",
+        ),
+        (
+            vec!["d.adf", "", "-o", "out"],
+            4,
+            "is a directory, not a file",
+        ),
+        (vec!["junk.adf", "Empty", "-o", "out"], 3, "junk.adf"),
+        (vec!["absent.adf", "Empty", "-o", "out"], 3, "absent.adf"),
         (
             vec!["d.adf", "Empty", "-o", "no-such-dir/out"],
+            5,
             "no-such-dir/out",
         ),
     ] {
         let run = f.run(&args);
-        assert_eq!(run.status.code(), Some(1), "{args:?}: {run:?}");
+        assert_eq!(run.status.code(), Some(code), "{args:?}: {run:?}");
         assert!(stderr(&run).contains(needle), "{args:?}: {}", stderr(&run));
         assert!(!f.exists("out"), "{args:?} left an output behind");
     }
@@ -146,7 +162,7 @@ fn keeps_an_existing_destination_unless_forced() {
     f.write("out", b"keep me");
 
     let refused = f.run(&["d.adf", "Docs/Guides/ReadMe", "-o", "out"]);
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(5), "{refused:?}");
     assert!(stderr(&refused).contains("--force"), "{}", stderr(&refused));
     assert_eq!(f.read("out"), b"keep me");
 
@@ -155,7 +171,7 @@ fn keeps_an_existing_destination_unless_forced() {
     assert_eq!(f.read("out"), b"Read me first.\n");
 
     let onto_source = f.run(&["d.adf", "Docs/Guides/ReadMe", "-o", "./d.adf", "--force"]);
-    assert_eq!(onto_source.status.code(), Some(1), "{onto_source:?}");
+    assert_eq!(onto_source.status.code(), Some(5), "{onto_source:?}");
     assert_eq!(
         f.read("d.adf"),
         img,

@@ -15,9 +15,10 @@
 //! ```
 //!
 //! Output is human-readable by default; pass `--format json` on any verb for a
-//! single machine-readable JSON line. Exit codes: `0` ok, `1` runtime/verify
-//! failure, `2` usage error. On failure a diagnostic goes to stderr. A mastered
-//! `.adf` is written atomically (temp file, then rename).
+//! single machine-readable JSON line. Exit codes follow the table every
+//! 198x build tool shares ([`exit`], printed by `--help`). On failure a
+//! diagnostic goes to stderr. A mastered `.adf` is written atomically (temp
+//! file, then rename).
 
 use format198x_commodore_amiga_adf::{
     DD, Disk, Entry, EntryKind, FileSystem, Geometry, HD, Volume,
@@ -28,6 +29,57 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod fixture;
+
+/// Exit codes, one per kind of failure, the same as `build198x`'s so a
+/// script can act on the code alone. A test in `build198x` holds the two
+/// printed tables equal.
+mod exit {
+    /// A check ran and said no: `verify` found damage.
+    pub const CHECK_FAILED: u8 = 1;
+    /// A usage or argument error.
+    pub const USAGE: u8 = 2;
+    /// An input is missing, unreadable or the wrong format.
+    pub const INPUT: u8 = 3;
+    /// The inputs are valid, but the output can't be built from them.
+    pub const BUILD: u8 = 4;
+    /// The output exists (without `--force`) or can't be written.
+    pub const OUTPUT: u8 = 5;
+
+    /// What each verb's own help says, so none repeats the table.
+    pub const POINTER: &str = "exit codes: the same for every command; see `build198x-adf --help`";
+
+    /// The table `--help` prints. It must match `build198x`'s exactly.
+    pub const TABLE: &str = "exit codes (the same for every command):\n\
+        \x20 0  success\n\
+        \x20 1  check failed: verify found damage, or lint found listings unlike LIST\n\
+        \x20 2  usage or argument error\n\
+        \x20 3  input missing, unreadable or the wrong format\n\
+        \x20 4  valid input, but the output can't be built from it (e.g. it doesn't fit)\n\
+        \x20 5  output exists (without --force) or can't be written\n\
+        \x20 6  partial batch: some inputs succeeded, some failed";
+}
+
+/// The exit code for a disk that can't be built. AmigaDOS refusing a name or
+/// path the arguments gave is a usage error; anything else, such as a full
+/// disk, means the output can't be built.
+fn build_code(e: &format198x_commodore_amiga_adf::Error) -> u8 {
+    use format198x_commodore_amiga_adf::Error;
+    match e {
+        Error::InvalidName { .. } | Error::BadPath { .. } => exit::USAGE,
+        _ => exit::BUILD,
+    }
+}
+
+/// The exit code for a disk that can't be read from. A path that isn't on
+/// it leaves the disk sound, so the output can't be built; anything else
+/// means the disk itself can't be read.
+fn read_code(e: &format198x_commodore_amiga_adf::Error) -> u8 {
+    use format198x_commodore_amiga_adf::Error;
+    match e {
+        Error::NotFound { .. } | Error::BadPath { .. } => exit::BUILD,
+        _ => exit::INPUT,
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,7 +129,7 @@ fn cmd_manifest(args: &[String]) -> ExitCode {
         }
         Err(error) => {
             eprintln!("build198x-adf: {error}");
-            ExitCode::from(1)
+            ExitCode::from(exit::INPUT)
         }
     }
 }
@@ -252,7 +304,7 @@ fn cmd_master(args: &[String]) -> ExitCode {
     while i < rest.len() {
         match rest[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", usage());
+                println!("{}\n\n{}", usage(), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--ffs" => fs = FileSystem::Ffs,
@@ -336,7 +388,7 @@ fn cmd_master(args: &[String]) -> ExitCode {
         Ok(img) => img,
         Err(e) => {
             eprintln!("build198x-adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(build_code(&e));
         }
     };
 
@@ -344,7 +396,7 @@ fn cmd_master(args: &[String]) -> ExitCode {
         eprintln!(
             "build198x-adf: {out_path} is the executable being mastered; write to another path"
         );
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     // Replacing a disk needs --force, as with image and tape outputs.
     if !force && Path::new(out_path).symlink_metadata().is_ok() {
@@ -352,11 +404,11 @@ fn cmd_master(args: &[String]) -> ExitCode {
             "build198x-adf: {} exists (pass --force to replace it)",
             Path::new(out_path).display()
         );
-        return ExitCode::from(5);
+        return ExitCode::from(exit::OUTPUT);
     }
     if let Err(e) = write_atomic(Path::new(out_path), &img) {
         eprintln!("build198x-adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let line = match fmt {
@@ -444,12 +496,12 @@ fn run_verify(img: &[u8], path: &str, fmt: Format) -> ExitCode {
         Ok(d) => d,
         Err(e) => {
             eprintln!("build198x-adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::CHECK_FAILED);
         }
     };
     if let Err(e) = disk.verify() {
         eprintln!("build198x-adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::CHECK_FAILED);
     }
     let line = match fmt {
         Format::Text => verify_text(path, img.len(), disk.filesystem(), &disk.label()),
@@ -508,7 +560,7 @@ fn run_info(img: &[u8], path: &str, fmt: Format, recursive: bool) -> ExitCode {
         Ok(d) => d,
         Err(e) => {
             eprintln!("build198x-adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
     let entries = match if recursive {
@@ -519,7 +571,7 @@ fn run_info(img: &[u8], path: &str, fmt: Format, recursive: bool) -> ExitCode {
         Ok(e) => e,
         Err(e) => {
             eprintln!("build198x-adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
     let line = match fmt {
@@ -721,7 +773,7 @@ fn cmd_extract(args: &[String]) -> ExitCode {
     while i < rest.len() {
         match rest[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", verb_usage("extract"));
+                println!("{}\n\n{}", verb_usage("extract"), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--force" => force = true,
@@ -753,18 +805,18 @@ fn cmd_extract(args: &[String]) -> ExitCode {
     let out = Path::new(out_path);
     if let Err(e) = check_extract_destination(Path::new(disk_path), out, force) {
         eprintln!("build198x-adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     let extracted = match extract_file(&img, amiga_path) {
         Ok(x) => x,
-        Err(e) => {
+        Err((code, e)) => {
             eprintln!("build198x-adf: {disk_path}: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(code);
         }
     };
     if let Err(e) = write_atomic(out, &extracted.bytes) {
         eprintln!("build198x-adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let line = match fmt {
@@ -798,11 +850,15 @@ struct Extracted {
 /// Resolve `amiga_path` on the disk the way AmigaDOS does (case-insensitively)
 /// and read the file it names. Directories, the root, and anything the
 /// library reports as missing or corrupt are errors.
-fn extract_file(img: &[u8], amiga_path: &str) -> Result<Extracted, String> {
-    let disk = Disk::open(img).map_err(|e| e.to_string())?;
-    let provenance = disk.inspect(amiga_path).map_err(|e| e.to_string())?;
+fn extract_file(img: &[u8], amiga_path: &str) -> Result<Extracted, (u8, String)> {
+    let failed = |e: format198x_commodore_amiga_adf::Error| (read_code(&e), e.to_string());
+    let disk = Disk::open(img).map_err(failed)?;
+    let provenance = disk.inspect(amiga_path).map_err(failed)?;
     if provenance.file.is_none() {
-        return Err(format!("`{amiga_path}` is a directory, not a file"));
+        return Err((
+            exit::BUILD,
+            format!("`{amiga_path}` is a directory, not a file"),
+        ));
     }
     let resolved = provenance
         .components
@@ -810,7 +866,7 @@ fn extract_file(img: &[u8], amiga_path: &str) -> Result<Extracted, String> {
         .map(|c| c.stored_name.as_str())
         .collect::<Vec<_>>()
         .join("/");
-    let bytes = disk.read(amiga_path).map_err(|e| e.to_string())?;
+    let bytes = disk.read(amiga_path).map_err(failed)?;
     Ok(Extracted {
         resolved,
         fs: disk.filesystem(),
@@ -871,7 +927,7 @@ fn cmd_create(args: &[String]) -> ExitCode {
     while i < rest.len() {
         match rest[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", verb_usage("create"));
+                println!("{}\n\n{}", verb_usage("create"), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--ffs" => fs = FileSystem::Ffs,
@@ -967,7 +1023,7 @@ fn cmd_create(args: &[String]) -> ExitCode {
     let hosts: Vec<&str> = adds.iter().map(|(host, _)| host.as_str()).collect();
     if aliases_input(Path::new(&out_path), &hosts) {
         eprintln!("build198x-adf: {out_path} is a file being added; write to another path");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     // Replacing a disk needs --force, as with image and tape outputs.
     if !force && Path::new(&out_path).symlink_metadata().is_ok() {
@@ -975,11 +1031,11 @@ fn cmd_create(args: &[String]) -> ExitCode {
             "build198x-adf: {} exists (pass --force to replace it)",
             Path::new(&out_path).display()
         );
-        return ExitCode::from(5);
+        return ExitCode::from(exit::OUTPUT);
     }
     if let Err(e) = write_atomic(Path::new(&out_path), &img) {
         eprintln!("build198x-adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let files = adds.len() + usize::from(startup.is_some());
@@ -1117,7 +1173,7 @@ fn build_volume(
             Ok(bytes) => files.push((dest.clone(), bytes)),
             Err(e) => {
                 eprintln!("build198x-adf: cannot read {host}: {e}");
-                return Err(ExitCode::from(1));
+                return Err(ExitCode::from(exit::INPUT));
             }
         }
     }
@@ -1134,7 +1190,7 @@ fn build_volume(
         Ok(img) => Ok(img),
         Err(e) => {
             eprintln!("build198x-adf: {e}");
-            Err(ExitCode::from(1))
+            Err(ExitCode::from(build_code(&e)))
         }
     }
 }
@@ -1232,7 +1288,7 @@ fn read_bytes(path: &str) -> Result<Vec<u8>, ExitCode> {
         Ok(b) => Ok(b),
         Err(e) => {
             eprintln!("build198x-adf: cannot read {path}: {e}");
-            Err(ExitCode::from(1))
+            Err(ExitCode::from(exit::INPUT))
         }
     }
 }
@@ -1244,7 +1300,7 @@ fn single_disk_arg(verb: &str, rest: &[String]) -> Result<String, ExitCode> {
     for a in rest {
         match a.as_str() {
             "--help" | "-h" => {
-                println!("{}", verb_usage(verb));
+                println!("{}\n\n{}", verb_usage(verb), exit::POINTER);
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
@@ -1266,12 +1322,12 @@ fn single_disk_arg(verb: &str, rest: &[String]) -> Result<String, ExitCode> {
 
 fn arg_error(msg: &str) -> ExitCode {
     eprintln!("build198x-adf: {msg}\n\n{}", usage());
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn verb_arg_error(verb: &str, msg: &str) -> ExitCode {
     eprintln!("build198x-adf {verb}: {msg}\n\n{}", verb_usage(verb));
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn top_usage() -> String {
@@ -1286,19 +1342,21 @@ fn top_usage() -> String {
      \x20 build198x-adf manifest <disk.adf>                 emit canonical provenance JSON\n\
      \x20 build198x-adf mutate <disk.adf> <mutation> -o <out.adf>  write a negative-test fixture\n\n\
      Every verb takes --format text|json (default text). Run `<verb> --help`\n\
-     for the verb's own options, or `--version` for the tool's version."
+     for the verb's own options, or `--version` for the tool's version.\n\n"
         .to_owned()
+        + exit::TABLE
 }
 
 fn verb_usage(verb: &str) -> String {
     match verb {
         "mutate" => format!(
-            "build198x-adf mutate <disk.adf> <mutation> [--path <amiga-path>] -o <out.adf> [--format text|json]\n\n\
+            "build198x-adf mutate <disk.adf> <mutation> [--path <amiga-path>] -o <out.adf> [--force] [--format text|json]\n\n\
              Mutations: {}\n\n\
              A *-checksum mutation breaks only that checksum. The others change one\n\
              structural field and repair the checksum, so only the structural check\n\
              fails. Every mutation except boot-, root- and bitmap-checksum needs\n\
-             --path. The source must pass verification and the output path must be new.",
+             --path. The source must pass verification. An existing output is replaced\n\
+             only with --force, and never when it is the source.",
             fixture::names()
         ),
         "create" => "build198x-adf create — build an ADF volume from files and directories\n\n\
@@ -1583,7 +1641,7 @@ mod tests {
 
     #[test]
     fn create_needs_an_output_path() {
-        assert_eq!(run(&["create".to_owned()]), ExitCode::from(2));
+        assert_eq!(run(&["create".to_owned()]), ExitCode::from(exit::USAGE));
     }
 
     #[test]
@@ -1611,19 +1669,19 @@ mod tests {
 
     #[test]
     fn missing_args_are_rejected() {
-        assert_eq!(run(&[]), ExitCode::from(2));
-        assert_eq!(run(&["x".to_owned()]), ExitCode::from(2));
+        assert_eq!(run(&[]), ExitCode::from(exit::USAGE));
+        assert_eq!(run(&["x".to_owned()]), ExitCode::from(exit::USAGE));
     }
 
     #[test]
     fn read_verbs_need_a_disk() {
-        assert_eq!(run(&["verify".to_owned()]), ExitCode::from(2));
-        assert_eq!(run(&["info".to_owned()]), ExitCode::from(2));
+        assert_eq!(run(&["verify".to_owned()]), ExitCode::from(exit::USAGE));
+        assert_eq!(run(&["info".to_owned()]), ExitCode::from(exit::USAGE));
     }
 
     #[test]
     fn explicit_master_with_no_exe_is_rejected() {
-        assert_eq!(run(&["master".to_owned()]), ExitCode::from(2));
+        assert_eq!(run(&["master".to_owned()]), ExitCode::from(exit::USAGE));
     }
 
     #[test]
@@ -1635,7 +1693,7 @@ mod tests {
                 "--format".to_owned(),
                 "yaml".to_owned()
             ]),
-            ExitCode::from(2)
+            ExitCode::from(exit::USAGE)
         );
     }
 
@@ -1655,14 +1713,17 @@ mod tests {
     fn verify_rejects_a_corrupt_disk() {
         let mut img = good_adf();
         img[500] ^= 0xff; // flip a boot-block byte -> boot checksum fails
-        assert_eq!(run_verify(&img, "bad.adf", Format::Text), ExitCode::from(1));
+        assert_eq!(
+            run_verify(&img, "bad.adf", Format::Text),
+            ExitCode::from(exit::CHECK_FAILED)
+        );
     }
 
     #[test]
     fn verify_rejects_a_non_adf() {
         assert_eq!(
             run_verify(&[0u8; 16], "nope.bin", Format::Text),
-            ExitCode::from(1)
+            ExitCode::from(exit::CHECK_FAILED)
         );
     }
 

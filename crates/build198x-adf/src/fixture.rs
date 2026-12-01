@@ -174,12 +174,14 @@ struct Args {
     name: String,
     output: String,
     path: Option<String>,
+    force: bool,
 }
 
 fn parse(rest: &[String]) -> Result<Args, String> {
     let mut positional = Vec::new();
     let mut output = None;
     let mut path = None;
+    let mut force = false;
     let mut items = rest.iter();
     while let Some(item) = items.next() {
         match item.as_str() {
@@ -195,6 +197,7 @@ fn parse(rest: &[String]) -> Result<Args, String> {
                     return Err("give --path once".to_owned());
                 }
             }
+            "--force" => force = true,
             flag if flag.starts_with('-') && flag.len() > 1 => {
                 return Err(format!("unknown flag `{flag}`"));
             }
@@ -209,6 +212,7 @@ fn parse(rest: &[String]) -> Result<Args, String> {
         name,
         output,
         path,
+        force,
     })
 }
 
@@ -218,7 +222,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         Err(error) => return verb_arg_error("mutate", &error),
     };
     if matches!(rest.as_slice(), [help] if help == "--help" || help == "-h") {
-        println!("{}", verb_usage("mutate"));
+        println!("{}\n\n{}", verb_usage("mutate"), super::exit::POINTER);
         return ExitCode::SUCCESS;
     }
     let args = match parse(&rest) {
@@ -251,14 +255,33 @@ pub(super) fn run(args: &[String]) -> ExitCode {
     let source_hash = sha256_hex(&image);
     let change = match mutate(&mut image, mutation, args.path.as_deref()) {
         Ok(change) => change,
-        Err(error) => {
+        Err((code, error)) => {
             eprintln!("build198x-adf mutate: {}: {error}", args.input);
-            return ExitCode::from(1);
+            return ExitCode::from(code);
         }
     };
-    if let Err(error) = write_new(Path::new(&args.output), &image) {
+    let output = Path::new(&args.output);
+    // Never write over the source, even with --force.
+    if super::aliases_input(output, &[&args.input]) {
+        eprintln!(
+            "build198x-adf mutate: {} is the disk being mutated; write to another path",
+            output.display()
+        );
+        return ExitCode::from(super::exit::OUTPUT);
+    }
+    let written = if args.force {
+        super::write_atomic(output, &image)
+    } else if output.symlink_metadata().is_ok() {
+        Err(format!(
+            "{} exists (pass --force to replace it)",
+            output.display()
+        ))
+    } else {
+        write_new(output, &image)
+    };
+    if let Err(error) = written {
         eprintln!("build198x-adf mutate: {error}");
-        return ExitCode::from(1);
+        return ExitCode::from(super::exit::OUTPUT);
     }
     let destination_hash = sha256_hex(&image);
     let Change {
@@ -307,10 +330,26 @@ pub(super) fn run(args: &[String]) -> ExitCode {
 }
 
 /// Damage `image` as `mutation` names, then prove it fails where intended.
-fn mutate(image: &mut [u8], mutation: &Mutation, path: Option<&str>) -> Result<Change, String> {
-    let disk = Disk::open(image).map_err(|error| error.to_string())?;
+/// Damage `image` as `mutation` names. A source that can't be opened or
+/// fails verification is an input error; a sound source the fixture can't be
+/// made from is a build error.
+fn mutate(
+    image: &mut [u8],
+    mutation: &Mutation,
+    path: Option<&str>,
+) -> Result<Change, (u8, String)> {
+    let input = |message: String| (super::exit::INPUT, message);
+    let disk = Disk::open(image).map_err(|error| input(error.to_string()))?;
     disk.verify()
-        .map_err(|error| format!("source failed verification: {error}"))?;
+        .map_err(|error| input(format!("source failed verification: {error}")))?;
+    mutate_sound(image, mutation, path).map_err(|message| (super::exit::BUILD, message))
+}
+
+fn mutate_sound(
+    image: &mut [u8],
+    mutation: &Mutation,
+    path: Option<&str>,
+) -> Result<Change, String> {
     let change = (mutation.apply)(image, path)?;
     let fixture = Disk::open(image).map_err(|error| error.to_string())?;
     match fixture.verify() {
@@ -678,9 +717,10 @@ mod tests {
             ..*honest
         };
         let mut image = source.clone();
-        let error = mutate(&mut image, &wrong_problems, None)
+        let (code, error) = mutate(&mut image, &wrong_problems, None)
             .err()
             .unwrap_or_default();
+        assert_eq!(code, crate::exit::BUILD, "{error}");
         assert!(error.contains("check reports checksum (bitmap)"), "{error}");
 
         let wrong_reason = Mutation {
@@ -688,9 +728,10 @@ mod tests {
             ..*honest
         };
         let mut image = source;
-        let error = mutate(&mut image, &wrong_reason, None)
+        let (code, error) = mutate(&mut image, &wrong_reason, None)
             .err()
             .unwrap_or_default();
+        assert_eq!(code, crate::exit::BUILD, "{error}");
         assert!(error.contains("unexpected layer"), "{error}");
     }
 }

@@ -77,7 +77,7 @@ fn create_fits_on_hd_what_does_not_fit_on_dd() {
     f.write("big.bin", &payload);
 
     let dd = f.run(&["create", "dd.adf", "--ffs", "--add", "big.bin=data/big"]);
-    assert_eq!(dd.status.code(), Some(1), "{dd:?}");
+    assert_eq!(dd.status.code(), Some(4), "{dd:?}");
     assert!(!f.exists("dd.adf"), "a failed create must not leave a disk");
 
     let hd = f.run(&[

@@ -11,16 +11,19 @@
 //!
 //! # Exit codes
 //!
+//! Every command shares one table ([`exit`], printed by `build198x --help`):
+//!
 //! | code | meaning |
 //! |------|---------|
-//! | 0 | success — every input converted |
-//! | 2 | usage / argument error (usage on stderr, no report) |
-//! | 3 | input decode failure (all inputs failed to read or decode) |
-//! | 4 | conversion / constraint failure |
-//! | 5 | output IO failure, including refusing to overwrite without `--force` |
-//! | 6 | partial batch failure (some inputs succeeded, some failed) |
+//! | 0 | success |
+//! | 1 | check failed: `adf verify` found damage, or `basic lint` found listings unlike LIST |
+//! | 2 | usage or argument error |
+//! | 3 | input missing, unreadable or the wrong format |
+//! | 4 | valid input, but the output can't be built from it |
+//! | 5 | output exists (without `--force`) or can't be written |
+//! | 6 | partial batch: some inputs succeeded, some failed |
 //!
-//! Single-input runs use the specific code. A batch where every input
+//! For `image`, single-input runs use the specific code. A batch where every input
 //! failed uses 3 when every failure was a decode failure, otherwise 5 if
 //! any failure was IO, otherwise 4; a mixed batch uses 6.
 //!
@@ -72,12 +75,44 @@ use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 /// Monotonic counter making temp-file names unique within the process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Exit codes, one per kind of failure and shared by every command, so a
+/// script can act on the code alone. `build198x-adf` prints the same table;
+/// a test holds the two equal.
+mod exit {
+    /// A check ran and said no: `adf verify` found damage, or `basic lint`
+    /// found listings unlike what LIST shows.
+    pub const CHECK_FAILED: u8 = 1;
+    /// A usage or argument error.
+    pub const USAGE: u8 = 2;
+    /// An input is missing, unreadable or the wrong format.
+    pub const INPUT: u8 = 3;
+    /// The inputs are valid, but the output can't be built from them.
+    pub const BUILD: u8 = 4;
+    /// The output exists (without `--force`) or can't be written.
+    pub const OUTPUT: u8 = 5;
+    /// Some inputs of a batch succeeded and some failed.
+    pub const PARTIAL: u8 = 6;
+
+    /// What each command's own help says, so none repeats the table.
+    pub const POINTER: &str = "exit codes: the same for every command; see `build198x --help`";
+
+    /// The table every `--help` points at.
+    pub const TABLE: &str = "exit codes (the same for every command):\n\
+        \x20 0  success\n\
+        \x20 1  check failed: verify found damage, or lint found listings unlike LIST\n\
+        \x20 2  usage or argument error\n\
+        \x20 3  input missing, unreadable or the wrong format\n\
+        \x20 4  valid input, but the output can't be built from it (e.g. it doesn't fit)\n\
+        \x20 5  output exists (without --force) or can't be written\n\
+        \x20 6  partial batch: some inputs succeeded, some failed";
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         None => {
             eprintln!("{}", top_usage());
-            ExitCode::from(2)
+            ExitCode::from(exit::USAGE)
         }
         Some((cmd, rest)) => match cmd.as_str() {
             "image" => image_command(rest),
@@ -96,7 +131,7 @@ fn main() -> ExitCode {
             }
             other => {
                 eprintln!("build198x: unknown command `{other}`\n\n{}", top_usage());
-                ExitCode::from(2)
+                ExitCode::from(exit::USAGE)
             }
         },
     }
@@ -199,13 +234,13 @@ enum ImageParse {
 fn image_command(args: &[String]) -> ExitCode {
     match parse_image_args(args) {
         Ok(ImageParse::Help) => {
-            println!("{}", image_usage());
+            println!("{}\n\n{}", image_usage(), exit::POINTER);
             ExitCode::SUCCESS
         }
         Ok(ImageParse::Run(parsed)) => run_image(&parsed),
         Err(msg) => {
             eprintln!("build198x image: {msg}\n\n{}", image_usage());
-            ExitCode::from(2)
+            ExitCode::from(exit::USAGE)
         }
     }
 }
@@ -552,7 +587,7 @@ fn run_image(a: &ImageArgs) -> ExitCode {
                 native.display(),
                 image_usage()
             );
-            return ExitCode::from(2);
+            return ExitCode::from(exit::USAGE);
         }
     }
 
@@ -577,7 +612,7 @@ fn run_image(a: &ImageArgs) -> ExitCode {
     if let Some(path) = &a.report {
         if let Err(msg) = write_atomic(Path::new(path), report.as_bytes()) {
             eprintln!("build198x image: report: {msg}");
-            return ExitCode::from(5);
+            return ExitCode::from(exit::OUTPUT);
         }
     } else {
         print!("{report}");
@@ -606,18 +641,18 @@ fn exit_code(entries: &[FileEntry]) -> u8 {
         return 0;
     }
     if ok > 0 {
-        return 6;
+        return exit::PARTIAL;
     }
     let kinds: Vec<&str> = entries
         .iter()
         .filter_map(|e| e.error.as_ref().map(|(kind, _)| *kind))
         .collect();
     if !kinds.is_empty() && kinds.iter().all(|k| *k == "decode") {
-        3
+        exit::INPUT
     } else if kinds.contains(&"io") {
-        5
+        exit::OUTPUT
     } else {
-        4
+        exit::BUILD
     }
 }
 
@@ -1106,8 +1141,8 @@ fn render_report(a: &ImageArgs, palette: &PaletteSection, entries: &[FileEntry])
 /// Parses a phrase notation file and writes one preview WAV per phrase plus
 /// one assembly file of phrase blocks. With neither `--wav` nor `--asm`,
 /// both are written (the record's "same input, two outputs"). Exit codes
-/// follow the image converter's convention: 2 usage, 3 parse failure,
-/// 4 model failure (pitch/duration out of the routine's range), 5 IO.
+/// follow the shared table ([`exit`]): a notation that won't parse is 3, a
+/// pitch or duration out of the routine's range is 4.
 fn beeper_command(args: &[String]) -> ExitCode {
     let mut input: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
@@ -1119,7 +1154,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", beeper_usage());
+                println!("{}\n\n{}", beeper_usage(), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--wav" => want_wav = true,
@@ -1133,7 +1168,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
                         "build198x beeper: --repeat needs a count 1-100\n\n{}",
                         beeper_usage()
                     );
-                    return ExitCode::from(2);
+                    return ExitCode::from(exit::USAGE);
                 };
                 repeats = n;
             }
@@ -1144,7 +1179,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
                         "build198x beeper: --out-dir needs a path\n\n{}",
                         beeper_usage()
                     );
-                    return ExitCode::from(2);
+                    return ExitCode::from(exit::USAGE);
                 };
                 out_dir = Some(PathBuf::from(dir));
             }
@@ -1153,7 +1188,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
                     "build198x beeper: unknown flag `{flag}`\n\n{}",
                     beeper_usage()
                 );
-                return ExitCode::from(2);
+                return ExitCode::from(exit::USAGE);
             }
             path => {
                 if input.replace(PathBuf::from(path)).is_some() {
@@ -1161,7 +1196,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
                         "build198x beeper: one input file only\n\n{}",
                         beeper_usage()
                     );
-                    return ExitCode::from(2);
+                    return ExitCode::from(exit::USAGE);
                 }
             }
         }
@@ -1172,7 +1207,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
             "build198x beeper: an input .bpr file is required\n\n{}",
             beeper_usage()
         );
-        return ExitCode::from(2);
+        return ExitCode::from(exit::USAGE);
     };
     if !want_wav && !want_asm {
         want_wav = true;
@@ -1189,19 +1224,19 @@ fn beeper_command(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(e) => {
             eprintln!("build198x beeper: cannot read {}: {e}", input.display());
-            return ExitCode::from(3);
+            return ExitCode::from(exit::INPUT);
         }
     };
     let phrases = match build198x::beeper::notation::parse(&source) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("build198x beeper: {}: {e}", input.display());
-            return ExitCode::from(3);
+            return ExitCode::from(exit::INPUT);
         }
     };
     if phrases.is_empty() {
         eprintln!("build198x beeper: {} contains no phrases", input.display());
-        return ExitCode::from(3);
+        return ExitCode::from(exit::INPUT);
     }
 
     // Plan outputs, then no-clobber check before any work (house rule).
@@ -1230,7 +1265,7 @@ fn beeper_command(args: &[String]) -> ExitCode {
                     "build198x beeper: {} exists — pass --force to overwrite",
                     path.display()
                 );
-                return ExitCode::from(5);
+                return ExitCode::from(exit::OUTPUT);
             }
         }
     }
@@ -1242,13 +1277,13 @@ fn beeper_command(args: &[String]) -> ExitCode {
                 Ok(b) => b,
                 Err(e) => {
                     eprintln!("build198x beeper: phrase {}: {e}", phrase.name);
-                    return ExitCode::from(4);
+                    return ExitCode::from(exit::BUILD);
                 }
             };
             let path = out_dir.join(format!("{}.wav", phrase.name));
             if let Err(e) = write_atomic(&path, &bytes) {
                 eprintln!("build198x beeper: {e}");
-                return ExitCode::from(5);
+                return ExitCode::from(exit::OUTPUT);
             }
             written.push(path.display().to_string());
         }
@@ -1258,12 +1293,12 @@ fn beeper_command(args: &[String]) -> ExitCode {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("build198x beeper: {e}");
-                return ExitCode::from(4);
+                return ExitCode::from(exit::BUILD);
             }
         };
         if let Err(e) = write_atomic(&asm_path, block.as_bytes()) {
             eprintln!("build198x beeper: {e}");
-            return ExitCode::from(5);
+            return ExitCode::from(exit::OUTPUT);
         }
         written.push(asm_path.display().to_string());
     }
@@ -1314,8 +1349,10 @@ fn top_usage() -> String {
          \x20 {name} tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} --version\n\
          \x20 {name} --help\n\n\
-         run `{name} image --help` or `{name} beeper --help` for each converter's flags.",
-        name = env!("CARGO_PKG_NAME")
+         run `{name} <command> --help` for each command's flags.\n\n\
+         {table}",
+        name = env!("CARGO_PKG_NAME"),
+        table = exit::TABLE
     )
 }
 
@@ -1361,14 +1398,8 @@ fn image_usage() -> &'static str {
      runs continue past per-file errors and report per-file status.\n\
      The JSON report's schema (always-present vs conditional keys) is\n\
      documented in the CLI module docs (crates/build198x/src/main.rs).\n\
-     \n\
-     exit codes:\n\
-     \x20 0  success\n\
-     \x20 2  usage / argument error\n\
-     \x20 3  input decode failure (all inputs failed to read or decode)\n\
-     \x20 4  conversion / constraint failure\n\
-     \x20 5  output IO failure (including refusing to overwrite without --force)\n\
-     \x20 6  partial batch failure (some inputs succeeded, some failed)"
+     A batch where every input failed exits 3 if every failure was a decode\n\
+     failure, else 5 if any was an output failure, else 4."
 }
 
 /// The output format for the adf verbs: human text (default) or one JSON line.
@@ -1410,7 +1441,7 @@ fn adf_take_format(args: &[String]) -> Result<(AdfFormat, Vec<String>), String> 
 fn adf_command(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--help" | "-h") => {
-            println!("{}", adf_usage());
+            println!("{}\n\n{}", adf_usage(), exit::POINTER);
             ExitCode::SUCCESS
         }
         Some("master") => adf_dispatch_master(&args[1..]),
@@ -1448,7 +1479,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", adf_master_usage());
+                println!("{}\n\n{}", adf_master_usage(), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--ffs" => fs = adf::FileSystem::Ffs,
@@ -1511,7 +1542,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         Ok(b) => b,
         Err(e) => {
             eprintln!("build198x adf: cannot read {exe_path}: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
 
@@ -1535,7 +1566,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         Ok(img) => img,
         Err(e) => {
             eprintln!("build198x adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(adf_build_code(&e));
         }
     };
 
@@ -1543,7 +1574,7 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         eprintln!(
             "build198x adf: {out_path} is the executable being mastered; write to another path"
         );
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     // Replacing a disk needs --force, as with image and tape outputs.
     if !force && Path::new(out_path).symlink_metadata().is_ok() {
@@ -1551,11 +1582,11 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
             "build198x adf: {} exists (pass --force to replace it)",
             Path::new(out_path).display()
         );
-        return ExitCode::from(5);
+        return ExitCode::from(exit::OUTPUT);
     }
     if let Err(e) = write_atomic(Path::new(out_path), &img) {
         eprintln!("build198x adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let line = match fmt {
@@ -1564,6 +1595,26 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
     };
     println!("{line}");
     ExitCode::SUCCESS
+}
+
+/// The exit code for a disk that can't be built. AmigaDOS refusing a name or
+/// path the arguments gave is a usage error; anything else, such as a full
+/// disk, means the output can't be built.
+fn adf_build_code(e: &adf::Error) -> u8 {
+    match e {
+        adf::Error::InvalidName { .. } | adf::Error::BadPath { .. } => exit::USAGE,
+        _ => exit::BUILD,
+    }
+}
+
+/// The exit code for a disk that can't be read from. A path that isn't on
+/// it leaves the disk sound, so the output can't be built; anything else
+/// means the disk itself can't be read.
+fn adf_read_code(e: &adf::Error) -> u8 {
+    match e {
+        adf::Error::NotFound { .. } | adf::Error::BadPath { .. } => exit::BUILD,
+        _ => exit::INPUT,
+    }
 }
 
 fn adf_assemble_master(
@@ -1639,12 +1690,12 @@ fn adf_run_verify(img: &[u8], path: &str, fmt: AdfFormat) -> ExitCode {
         Ok(d) => d,
         Err(e) => {
             eprintln!("build198x adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::CHECK_FAILED);
         }
     };
     if let Err(e) = disk.verify() {
         eprintln!("build198x adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::CHECK_FAILED);
     }
     let line = match fmt {
         AdfFormat::Text => adf_verify_text(path, img.len(), disk.filesystem(), &disk.label()),
@@ -1698,7 +1749,7 @@ fn adf_run_info(img: &[u8], path: &str, fmt: AdfFormat, recursive: bool) -> Exit
         Ok(d) => d,
         Err(e) => {
             eprintln!("build198x adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
     let entries = match if recursive {
@@ -1711,7 +1762,7 @@ fn adf_run_info(img: &[u8], path: &str, fmt: AdfFormat, recursive: bool) -> Exit
         Ok(e) => e,
         Err(e) => {
             eprintln!("build198x adf: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
     let line = match fmt {
@@ -1891,7 +1942,7 @@ fn adf_extract(args: &[String]) -> ExitCode {
     while i < rest.len() {
         match rest[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", adf_verb_usage("extract"));
+                println!("{}\n\n{}", adf_verb_usage("extract"), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--force" => force = true,
@@ -1923,18 +1974,18 @@ fn adf_extract(args: &[String]) -> ExitCode {
     let out = Path::new(out_path);
     if let Err(e) = adf_check_extract_destination(Path::new(disk_path), out, force) {
         eprintln!("build198x adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     let extracted = match adf_extract_file(&img, amiga_path) {
         Ok(x) => x,
-        Err(e) => {
+        Err((code, e)) => {
             eprintln!("build198x adf: {disk_path}: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(code);
         }
     };
     if let Err(e) = write_atomic(out, &extracted.bytes) {
         eprintln!("build198x adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let line = match fmt {
@@ -1968,11 +2019,15 @@ struct AdfExtracted {
 /// Resolve `amiga_path` on the disk the way AmigaDOS does (case-insensitively)
 /// and read the file it names. Directories, the root, and anything the
 /// library reports as missing or corrupt are errors.
-fn adf_extract_file(img: &[u8], amiga_path: &str) -> Result<AdfExtracted, String> {
-    let disk = adf::Disk::open(img).map_err(|e| e.to_string())?;
-    let provenance = disk.inspect(amiga_path).map_err(|e| e.to_string())?;
+fn adf_extract_file(img: &[u8], amiga_path: &str) -> Result<AdfExtracted, (u8, String)> {
+    let failed = |e: adf::Error| (adf_read_code(&e), e.to_string());
+    let disk = adf::Disk::open(img).map_err(failed)?;
+    let provenance = disk.inspect(amiga_path).map_err(failed)?;
     if provenance.file.is_none() {
-        return Err(format!("`{amiga_path}` is a directory, not a file"));
+        return Err((
+            exit::BUILD,
+            format!("`{amiga_path}` is a directory, not a file"),
+        ));
     }
     let resolved = provenance
         .components
@@ -1980,7 +2035,7 @@ fn adf_extract_file(img: &[u8], amiga_path: &str) -> Result<AdfExtracted, String
         .map(|c| c.stored_name.as_str())
         .collect::<Vec<_>>()
         .join("/");
-    let bytes = disk.read(amiga_path).map_err(|e| e.to_string())?;
+    let bytes = disk.read(amiga_path).map_err(failed)?;
     Ok(AdfExtracted {
         resolved,
         fs: disk.filesystem(),
@@ -2037,7 +2092,7 @@ fn adf_create(args: &[String]) -> ExitCode {
     while i < rest.len() {
         match rest[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", adf_verb_usage("create"));
+                println!("{}\n\n{}", adf_verb_usage("create"), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--ffs" => fs = adf::FileSystem::Ffs,
@@ -2133,7 +2188,7 @@ fn adf_create(args: &[String]) -> ExitCode {
     let hosts: Vec<&str> = adds.iter().map(|(host, _)| host.as_str()).collect();
     if aliases_input(Path::new(&out_path), &hosts) {
         eprintln!("build198x adf: {out_path} is a file being added; write to another path");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
     // Replacing a disk needs --force, as with image and tape outputs.
     if !force && Path::new(&out_path).symlink_metadata().is_ok() {
@@ -2141,11 +2196,11 @@ fn adf_create(args: &[String]) -> ExitCode {
             "build198x adf: {} exists (pass --force to replace it)",
             Path::new(&out_path).display()
         );
-        return ExitCode::from(5);
+        return ExitCode::from(exit::OUTPUT);
     }
     if let Err(e) = write_atomic(Path::new(&out_path), &img) {
         eprintln!("build198x adf: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let files = adds.len() + usize::from(startup.is_some());
@@ -2275,7 +2330,7 @@ fn adf_build_volume(
             Ok(bytes) => files.push((dest.clone(), bytes)),
             Err(e) => {
                 eprintln!("build198x adf: cannot read {host}: {e}");
-                return Err(ExitCode::from(1));
+                return Err(ExitCode::from(exit::INPUT));
             }
         }
     }
@@ -2292,7 +2347,7 @@ fn adf_build_volume(
         Ok(img) => Ok(img),
         Err(e) => {
             eprintln!("build198x adf: {e}");
-            Err(ExitCode::from(1))
+            Err(ExitCode::from(adf_build_code(&e)))
         }
     }
 }
@@ -2385,7 +2440,7 @@ fn adf_read_disk(path: &str) -> Result<Vec<u8>, ExitCode> {
         Ok(b) => Ok(b),
         Err(e) => {
             eprintln!("build198x adf: cannot read {path}: {e}");
-            Err(ExitCode::from(1))
+            Err(ExitCode::from(exit::INPUT))
         }
     }
 }
@@ -2396,7 +2451,7 @@ fn adf_single_disk_arg(verb: &str, rest: &[String]) -> Result<String, ExitCode> 
     for a in rest {
         match a.as_str() {
             "--help" | "-h" => {
-                println!("{}", adf_verb_usage(verb));
+                println!("{}\n\n{}", adf_verb_usage(verb), exit::POINTER);
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
@@ -2418,12 +2473,12 @@ fn adf_single_disk_arg(verb: &str, rest: &[String]) -> Result<String, ExitCode> 
 
 fn adf_verb_arg_error(verb: &str, msg: &str) -> ExitCode {
     eprintln!("build198x adf {verb}: {msg}\n\n{}", adf_verb_usage(verb));
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn adf_arg_error(msg: &str) -> ExitCode {
     eprintln!("build198x adf: {msg}\n\n{}", adf_master_usage());
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn adf_usage() -> String {
@@ -2489,7 +2544,8 @@ fn adf_verb_usage(verb: &str) -> String {
             "{name} adf verify — check an ADF's integrity (checksums + structure)\n\n\
              usage:\n\
              \x20 {name} adf verify <disk.adf> [--format text|json]\n\n\
-             Exits 0 if the disk is sound, 1 if it is corrupt or not an ADF."
+             Exits 0 if the disk is sound, 1 if it is damaged or not an ADF,\n\
+             and 3 if the file can't be read."
         ),
         "extract" => format!(
             "{name} adf extract — copy one file's exact bytes out of an ADF\n\n\
@@ -2515,14 +2571,14 @@ fn adf_verb_usage(verb: &str) -> String {
 // --- basic: a BASIC listing to the file its machine loads ---
 
 fn plus3_command(args: &[String]) -> ExitCode {
-    const USAGE: &str = "build198x plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk> [--format text|json] [--force]\n\nWrites a standard 180 KiB +3 disk: DISK autoruns its first BASIC line; DIAG.BIN carries CODE at the supplied address. The authored loader must load and call it.";
+    const USAGE: &str = "build198x plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk> [--format text|json] [--force]\n\nWrites a standard 180 KiB +3 disk: DISK autoruns its first BASIC line; DIAG.BIN carries CODE at the supplied address. The authored loader must load and call it.\n\nexit codes: the same for every command; see `build198x --help`";
     let fail = |message: &str, code| {
         eprintln!("build198x plus3: {message}");
         ExitCode::from(code)
     };
     let (fmt, args) = match adf_take_format(args) {
         Ok(value) => value,
-        Err(e) => return fail(&e, 2),
+        Err(e) => return fail(&e, exit::USAGE),
     };
     let (mut basic, mut code, mut output, mut load) = (None, None, None, None);
     let mut force = false;
@@ -2542,30 +2598,30 @@ fn plus3_command(args: &[String]) -> ExitCode {
             "--code" => &mut code,
             "-o" | "--output" => &mut output,
             "--load-address" => &mut load,
-            other => return fail(&format!("unknown argument `{other}`\n{USAGE}"), 2),
+            other => return fail(&format!("unknown argument `{other}`\n{USAGE}"), exit::USAGE),
         };
         i += 1;
         let Some(value) = args.get(i) else {
-            return fail("flag needs a value", 2);
+            return fail("flag needs a value", exit::USAGE);
         };
         if target.replace(value).is_some() {
-            return fail("duplicate argument", 2);
+            return fail("duplicate argument", exit::USAGE);
         }
         i += 1;
     }
     let (Some(basic), Some(code), Some(output), Some(load)) = (basic, code, output, load) else {
-        return fail(USAGE, 2);
+        return fail(USAGE, exit::USAGE);
     };
     let load: u16 = match load.parse() {
         Ok(value) => value,
-        Err(_) => return fail("load address must be decimal 0..65535", 2),
+        Err(_) => return fail("load address must be decimal 0..65535", exit::USAGE),
     };
     let out = Path::new(output);
     if !out
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dsk"))
     {
-        return fail("output must have a .dsk extension", 2);
+        return fail("output must have a .dsk extension", exit::USAGE);
     }
     // Canonical paths catch aliases and symlinks. Atomic rename replaces a
     // hardlink's directory entry rather than modifying its shared input inode.
@@ -2574,25 +2630,25 @@ fn plus3_command(args: &[String]) -> ExitCode {
             .iter()
             .any(|p| Path::new(p).canonicalize().is_ok_and(|p| p == canonical))
     {
-        return fail("output aliases an input", 5);
+        return fail("output aliases an input", exit::OUTPUT);
     }
     if out.symlink_metadata().is_ok() && !force {
-        return fail("output already exists (use --force)", 5);
+        return fail("output already exists (use --force)", exit::OUTPUT);
     }
     let source = match std::fs::read_to_string(basic) {
         Ok(value) => value,
-        Err(e) => return fail(&format!("cannot read {basic}: {e}"), 3),
+        Err(e) => return fail(&format!("cannot read {basic}: {e}"), exit::INPUT),
     };
     let payload = match std::fs::read(code) {
         Ok(value) => value,
-        Err(e) => return fail(&format!("cannot read {code}: {e}"), 3),
+        Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
     };
     let built = match build198x::plus3::build(&source, &payload, load) {
         Ok(value) => value,
-        Err(e) => return fail(&e.to_string(), 4),
+        Err(e) => return fail(&e.to_string(), basic_error_code(e.kind)),
     };
     if let Err(e) = write_atomic(out, &built.bytes) {
-        return fail(&e.to_string(), 5);
+        return fail(&e.to_string(), exit::OUTPUT);
     }
     if fmt == AdfFormat::Json {
         println!(
@@ -2644,8 +2700,8 @@ options:
 
 /// `build198x tape --machine <id>` — master a loader, a loading screen and a
 /// program onto one tape. The Spectrum is the only machine so far.
-/// Exit codes follow `plus3`: 2 usage, 3 unreadable input, 4 invalid
-/// content, 5 output.
+/// Exit codes follow the shared table ([`exit`]); each build error's kind
+/// picks its code.
 fn tape_command(args: &[String]) -> ExitCode {
     let fail = |message: &str, code| {
         eprintln!("build198x tape: {message}");
@@ -2653,7 +2709,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     };
     let (fmt, args) = match adf_take_format(args) {
         Ok(value) => value,
-        Err(e) => return fail(&e, 2),
+        Err(e) => return fail(&e, exit::USAGE),
     };
     let (mut code, mut load, mut output, mut entry, mut screen, mut basic) =
         (None, None, None, None, None, None);
@@ -2665,7 +2721,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     while i < args.len() {
         let target = match args[i].as_str() {
             "--help" | "-h" => {
-                println!("{TAPE_USAGE}");
+                println!("{TAPE_USAGE}\n\n{}", exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--force" => {
@@ -2687,14 +2743,19 @@ fn tape_command(args: &[String]) -> ExitCode {
             "--border" => &mut border,
             "--paper" => &mut paper,
             "--ink" => &mut ink,
-            other => return fail(&format!("unknown argument `{other}`\n\n{TAPE_USAGE}"), 2),
+            other => {
+                return fail(
+                    &format!("unknown argument `{other}`\n\n{TAPE_USAGE}"),
+                    exit::USAGE,
+                );
+            }
         };
         i += 1;
         let Some(value) = args.get(i) else {
-            return fail(&format!("{} needs a value", args[i - 1]), 2);
+            return fail(&format!("{} needs a value", args[i - 1]), exit::USAGE);
         };
         if target.replace(value.as_str()).is_some() {
-            return fail(&format!("{} given twice", args[i - 1]), 2);
+            return fail(&format!("{} given twice", args[i - 1]), exit::USAGE);
         }
         i += 1;
     }
@@ -2717,7 +2778,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     let address = |flag: &str, value: &str| -> Result<u16, ExitCode> {
         value
             .parse()
-            .map_err(|_| fail(&format!("{flag} must be decimal 0..65535"), 2))
+            .map_err(|_| fail(&format!("{flag} must be decimal 0..65535"), exit::USAGE))
     };
     let colour = |flag: &str, value: Option<&str>| -> Result<u8, ExitCode> {
         match value {
@@ -2726,7 +2787,7 @@ fn tape_command(args: &[String]) -> ExitCode {
                 .parse()
                 .ok()
                 .filter(|c| *c <= 7)
-                .ok_or_else(|| fail(&format!("{flag} must be 0..7"), 2)),
+                .ok_or_else(|| fail(&format!("{flag} must be 0..7"), exit::USAGE)),
         }
     };
     let load = match address("--load-address", load) {
@@ -2741,7 +2802,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         None => build198x::tape::sinclair_zx_spectrum::Model::K48,
         Some(id) => match build198x::tape::sinclair_zx_spectrum::Model::from_id(id) {
             Some(m) => m,
-            None => return fail("--model must be 48k or 16k", 2),
+            None => return fail("--model must be 48k or 16k", exit::USAGE),
         },
     };
     if basic.is_some() {
@@ -2774,7 +2835,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("tap"))
     {
-        return fail("output must have a .tap extension", 2);
+        return fail("output must have a .tap extension", exit::USAGE);
     }
     let stem = out
         .file_stem()
@@ -2791,23 +2852,33 @@ fn tape_command(args: &[String]) -> ExitCode {
             .iter()
             .any(|p| Path::new(p).canonicalize().is_ok_and(|p| p == canonical))
     {
-        return fail("output aliases an input", 5);
+        return fail("output aliases an input", exit::OUTPUT);
     }
     if out.symlink_metadata().is_ok() && !force {
-        return fail("output already exists (use --force)", 5);
+        return fail("output already exists (use --force)", exit::OUTPUT);
     }
 
     let payload = match std::fs::read(code) {
         Ok(v) => v,
-        Err(e) => return fail(&format!("cannot read {code}: {e}"), 3),
+        Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
     };
     let screen_bytes = match screen.map(std::fs::read).transpose() {
         Ok(v) => v,
-        Err(e) => return fail(&format!("cannot read {}: {e}", screen.unwrap_or("")), 3),
+        Err(e) => {
+            return fail(
+                &format!("cannot read {}: {e}", screen.unwrap_or("")),
+                exit::INPUT,
+            );
+        }
     };
     let basic_source = match basic.map(std::fs::read_to_string).transpose() {
         Ok(v) => v,
-        Err(e) => return fail(&format!("cannot read {}: {e}", basic.unwrap_or("")), 3),
+        Err(e) => {
+            return fail(
+                &format!("cannot read {}: {e}", basic.unwrap_or("")),
+                exit::INPUT,
+            );
+        }
     };
     let loader = match &basic_source {
         Some(source) => build198x::tape::sinclair_zx_spectrum::Loader::Authored(source),
@@ -2832,17 +2903,18 @@ fn tape_command(args: &[String]) -> ExitCode {
     ) {
         Ok(v) => v,
         Err(e) => {
+            let code = basic_error_code(e.kind);
             let source = basic.unwrap_or("generated loader");
             let message = if e.line == 0 {
                 e.message
             } else {
                 format!("{source}:{}: {}", e.line, e.message)
             };
-            return fail(&message, 4);
+            return fail(&message, code);
         }
     };
     if let Err(e) = write_atomic(out, &built.bytes) {
-        return fail(&e.to_string(), 5);
+        return fail(&e.to_string(), exit::OUTPUT);
     }
 
     let number = |v: Option<u16>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
@@ -2915,11 +2987,12 @@ fn basic_command(args: &[String]) -> ExitCode {
     let mut machine: Option<build198x::basic::Machine> = None;
     let mut name: Option<String> = None;
     let mut autorun = true;
+    let mut force = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", basic_usage());
+                println!("{}\n\n{}", basic_usage(), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--machine" => {
@@ -2951,6 +3024,7 @@ fn basic_command(args: &[String]) -> ExitCode {
                 }
             }
             "--no-autorun" => autorun = false,
+            "--force" => force = true,
             other if other.starts_with('-') && other.len() > 1 => {
                 return basic_arg_error(&format!("unknown flag `{other}`"));
             }
@@ -2992,7 +3066,7 @@ fn basic_command(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(e) => {
             eprintln!("build198x basic: cannot read {in_path}: {e}");
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     };
 
@@ -3010,15 +3084,15 @@ fn basic_command(args: &[String]) -> ExitCode {
                 "build198x basic: {in_path} fails lint; nothing written \
                  (`build198x basic lint --fix` mends listing-form and stored-space)"
             );
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
         Err(e) if e.line == 0 => {
             eprintln!("{in_path}: {}", e.message);
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
         Err(e) => {
             eprintln!("{in_path}:{}: {}", e.line, e.message);
-            return ExitCode::from(1);
+            return ExitCode::from(exit::INPUT);
         }
     }
 
@@ -3034,11 +3108,11 @@ fn basic_command(args: &[String]) -> ExitCode {
         Ok(b) => b,
         Err(e) if e.line == 0 => {
             eprintln!("{in_path}: {}", e.message);
-            return ExitCode::from(1);
+            return ExitCode::from(basic_error_code(e.kind));
         }
         Err(e) => {
             eprintln!("{in_path}:{}: {}", e.line, e.message);
-            return ExitCode::from(1);
+            return ExitCode::from(basic_error_code(e.kind));
         }
     };
 
@@ -3047,11 +3121,19 @@ fn basic_command(args: &[String]) -> ExitCode {
             "build198x basic: {} is the listing being built; write to another path",
             out.display()
         );
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
+    }
+    // Replacing a built file needs --force, as with every other output.
+    if !force && out.symlink_metadata().is_ok() {
+        eprintln!(
+            "build198x basic: {} exists (pass --force to replace it)",
+            out.display()
+        );
+        return ExitCode::from(exit::OUTPUT);
     }
     if let Err(e) = write_atomic(out, &built.bytes) {
         eprintln!("build198x basic: {e}");
-        return ExitCode::from(1);
+        return ExitCode::from(exit::OUTPUT);
     }
 
     let line = match fmt {
@@ -3068,8 +3150,8 @@ fn basic_command(args: &[String]) -> ExitCode {
 /// form first (atomically; an unchanged file is not touched), then checked
 /// again, so what is printed is what remains.
 ///
-/// Exits 0 when nothing remains, 1 on any finding or a listing that cannot be
-/// read, lexed or written, and 2 on a usage error.
+/// Exits 0 when nothing remains and 1 on any finding. A listing that can't be
+/// read or lexed (3) or rewritten (5) outranks findings.
 fn basic_lint(args: &[String]) -> ExitCode {
     let (fmt, args) = match adf_take_format(args) {
         Ok(v) => v,
@@ -3082,7 +3164,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--help" | "-h" => {
-                println!("{}", basic_lint_usage());
+                println!("{}\n\n{}", basic_lint_usage(), exit::POINTER);
                 return ExitCode::SUCCESS;
             }
             "--machine" => {
@@ -3114,7 +3196,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
         return basic_lint_arg_error("no machine given (--machine <id>)");
     };
 
-    let mut failed = false;
+    let mut failed: Option<u8> = None;
     let mut remaining: Vec<(&str, build198x::basic::lint::Finding)> = Vec::new();
     let mut fixed: Vec<&str> = Vec::new();
     for path in paths {
@@ -3125,9 +3207,9 @@ fn basic_lint(args: &[String]) -> ExitCode {
                 }
                 remaining.extend(findings.into_iter().map(|f| (path.as_str(), f)));
             }
-            Err(message) => {
+            Err((code, message)) => {
                 eprintln!("{message}");
-                failed = true;
+                failed = failed.or(Some(code));
             }
         }
     }
@@ -3143,10 +3225,12 @@ fn basic_lint(args: &[String]) -> ExitCode {
         }
         AdfFormat::Json => println!("{}", basic_lint_json(machine, &fixed, &remaining)),
     }
-    if failed || !remaining.is_empty() {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
+    // A listing that couldn't be read or written outranks findings: the
+    // check didn't finish.
+    match failed {
+        Some(code) => ExitCode::from(code),
+        None if !remaining.is_empty() => ExitCode::from(exit::CHECK_FAILED),
+        None => ExitCode::SUCCESS,
     }
 }
 
@@ -3158,21 +3242,26 @@ fn basic_lint_file(
     machine: build198x::basic::Machine,
     path: &str,
     fix: bool,
-) -> Result<(Vec<build198x::basic::lint::Finding>, bool), String> {
+) -> Result<(Vec<build198x::basic::lint::Finding>, bool), (u8, String)> {
     use build198x::basic::lint;
     let describe = |e: build198x::basic::Error| {
-        if e.line == 0 {
+        let message = if e.line == 0 {
             format!("{path}: {}", e.message)
         } else {
             format!("{path}:{}: {}", e.line, e.message)
-        }
+        };
+        (basic_error_code(e.kind), message)
     };
-    let mut source = std::fs::read_to_string(path)
-        .map_err(|e| format!("build198x basic lint: cannot read {path}: {e}"))?;
+    let mut source = std::fs::read_to_string(path).map_err(|e| {
+        (
+            exit::INPUT,
+            format!("build198x basic lint: cannot read {path}: {e}"),
+        )
+    })?;
     let mut rewritten = false;
     if fix && let Some(new) = lint::fix(machine, &source).map_err(describe)? {
         write_atomic(Path::new(path), new.as_bytes())
-            .map_err(|e| format!("build198x basic lint: {e}"))?;
+            .map_err(|e| (exit::OUTPUT, format!("build198x basic lint: {e}")))?;
         source = new;
         rewritten = true;
     }
@@ -3213,7 +3302,7 @@ fn basic_lint_json(
 
 fn basic_lint_arg_error(msg: &str) -> ExitCode {
     eprintln!("build198x basic lint: {msg}\n\n{}", basic_lint_usage());
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn basic_lint_usage() -> String {
@@ -3236,10 +3325,8 @@ fn basic_lint_usage() -> String {
          \x20                        listing-form and stored-space), then report\n\
          \x20                        what remains; unchanged files are not touched\n\
          \x20 --format <text|json>   report format (default text)\n\n\
-         exit codes:\n\
-         \x20 0  no findings\n\
-         \x20 1  findings remain, or a listing cannot be read, lexed or written\n\
-         \x20 2  usage / argument error",
+         Findings exit 1. A listing that can't be read or lexed exits 3, and one\n\
+         --fix can't rewrite exits 5; either outranks findings.",
         name = env!("CARGO_PKG_NAME")
     )
 }
@@ -3281,9 +3368,18 @@ fn basic_json(
     )
 }
 
+/// The exit code for a BASIC build error of this kind.
+fn basic_error_code(kind: build198x::basic::Kind) -> u8 {
+    match kind {
+        build198x::basic::Kind::Argument => exit::USAGE,
+        build198x::basic::Kind::Input => exit::INPUT,
+        build198x::basic::Kind::Build => exit::BUILD,
+    }
+}
+
 fn basic_arg_error(msg: &str) -> ExitCode {
     eprintln!("build198x basic: {msg}\n\n{}", basic_usage());
-    ExitCode::from(2)
+    ExitCode::from(exit::USAGE)
 }
 
 fn basic_usage() -> String {
@@ -3303,13 +3399,10 @@ fn basic_usage() -> String {
          \x20                        file stem, cut to 10 characters)\n\
          \x20 --no-autorun           write a tape that loads without running\n\
          \x20                        (Spectrum; default: run from the first line)\n\
+         \x20 --force                replace an existing output (refused without it)\n\
          \x20 --format <text|json>   report format (default text)\n\n\
-         Outputs are written atomically and overwrite an existing file, so a\n\
-         Makefile can rebuild in place.\n\n\
-         exit codes:\n\
-         \x20 0  success\n\
-         \x20 1  read, lint, tokenise or write failure (nothing written)\n\
-         \x20 2  usage / argument error",
+         Outputs are written atomically. An existing output is replaced only\n\
+         with --force; a Makefile rule can start with `rm -f $@` instead.",
         name = env!("CARGO_PKG_NAME")
     )
 }
@@ -3349,14 +3442,23 @@ mod tests {
 
     #[test]
     fn adf_command_rejects_missing_args() {
-        assert_eq!(adf_command(&[]), ExitCode::from(2));
-        assert_eq!(adf_command(&["master".to_owned()]), ExitCode::from(2));
+        assert_eq!(adf_command(&[]), ExitCode::from(exit::USAGE));
+        assert_eq!(
+            adf_command(&["master".to_owned()]),
+            ExitCode::from(exit::USAGE)
+        );
     }
 
     #[test]
     fn adf_read_verbs_need_a_disk() {
-        assert_eq!(adf_command(&["verify".to_owned()]), ExitCode::from(2));
-        assert_eq!(adf_command(&["info".to_owned()]), ExitCode::from(2));
+        assert_eq!(
+            adf_command(&["verify".to_owned()]),
+            ExitCode::from(exit::USAGE)
+        );
+        assert_eq!(
+            adf_command(&["info".to_owned()]),
+            ExitCode::from(exit::USAGE)
+        );
     }
 
     #[test]
@@ -3368,7 +3470,7 @@ mod tests {
                 "--format".to_owned(),
                 "yaml".to_owned(),
             ]),
-            ExitCode::from(2)
+            ExitCode::from(exit::USAGE)
         );
     }
 
@@ -3382,11 +3484,11 @@ mod tests {
         img[500] ^= 0xff; // flip a boot-block byte -> boot checksum fails
         assert_eq!(
             adf_run_verify(&img, "bad.adf", AdfFormat::Text),
-            ExitCode::from(1)
+            ExitCode::from(exit::CHECK_FAILED)
         );
         assert_eq!(
             adf_run_verify(&[0u8; 16], "nope.bin", AdfFormat::Text),
-            ExitCode::from(1)
+            ExitCode::from(exit::CHECK_FAILED)
         );
     }
 
@@ -3595,7 +3697,10 @@ mod tests {
 
     #[test]
     fn adf_create_needs_an_output_path() {
-        assert_eq!(adf_command(&["create".to_owned()]), ExitCode::from(2));
+        assert_eq!(
+            adf_command(&["create".to_owned()]),
+            ExitCode::from(exit::USAGE)
+        );
     }
 
     #[test]

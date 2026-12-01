@@ -44,7 +44,7 @@ impl Drop for Fixture {
 const GAME: &[u8] = b"not really a hunk, but the disk does not care";
 
 fn assert_refused(f: &Fixture, out: &Output, input: &str, original: &[u8]) {
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(5), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("write to another path"),
         "{out:?}"

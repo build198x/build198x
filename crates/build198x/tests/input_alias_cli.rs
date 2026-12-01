@@ -65,7 +65,7 @@ fn adf_master_refuses_to_write_over_its_executable() {
         &["adf", "master", "game", "-o", "./game"],
     ] {
         let out = f.run(args);
-        assert_refused(&f, &out, 1, "game", game);
+        assert_refused(&f, &out, 5, "game", game);
     }
     assert_eq!(f.names(), ["game"]);
     let ok = f.run(&["adf", "game", "-o", "game.adf"]);
@@ -77,7 +77,7 @@ fn adf_create_refuses_to_write_over_a_file_it_adds() {
     let f = Fixture::new("adf-create");
     f.write("notes.txt", b"keep me\n");
     let out = f.run(&["adf", "create", "notes.txt", "--add", "notes.txt"]);
-    assert_refused(&f, &out, 1, "notes.txt", b"keep me\n");
+    assert_refused(&f, &out, 5, "notes.txt", b"keep me\n");
     assert_eq!(f.names(), ["notes.txt"]);
     let ok = f.run(&["adf", "create", "notes.adf", "--add", "notes.txt"]);
     assert!(ok.status.success(), "{ok:?}");
@@ -127,7 +127,7 @@ fn basic_refuses_to_write_over_its_listing() {
         "-o",
         "loader.tap",
     ]);
-    assert_refused(&f, &out, 1, "loader.tap", listing);
+    assert_refused(&f, &out, 5, "loader.tap", listing);
     assert_eq!(f.names(), ["loader.tap"]);
     let ok = f.run(&[
         "basic",
