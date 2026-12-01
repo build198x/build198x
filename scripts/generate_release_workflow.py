@@ -98,6 +98,20 @@ def original_installs(text: str) -> str:
     ).replace(RETRIED_LOCAL_INSTALL, LOCAL_INSTALL)
 
 
+# Each version publishes two GitHub Releases, and the last one created takes
+# the "Latest" badge. The ADF-only tool opts out, so `releases/latest` (and
+# the README's installer links through it) always means the full build198x.
+PRERELEASE_ENV = (
+    '          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest)'
+    ".announcement_is_prerelease && '--prerelease' || '' }}\"\n"
+)
+LATEST_ENV = (
+    "          LATEST_FLAG: \"${{ startsWith(needs.plan.outputs.tag, 'build198x-adf-')"
+    " && '--latest=false' || '' }}\"\n"
+)
+CREATE_FLAGS = '$PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE"'
+LATEST_CREATE_FLAGS = '$PRERELEASE_FLAG $LATEST_FLAG --title "$ANNOUNCEMENT_TITLE"'
+
 RELEASE_MACOS = "runner.os == 'macOS' && needs.plan.outputs.publishing == 'true'"
 SIGNED_BUILD_STEP = (
     "      - name: Build artifacts\n        env:\n"
@@ -126,6 +140,8 @@ def transform(text: str) -> str:
         RUNNER,
         BUILD_STEP,
         LOCAL_INSTALL,
+        PRERELEASE_ENV,
+        CREATE_FLAGS,
     ):
         if text.count(anchor) != 1:
             raise ValueError(
@@ -134,6 +150,8 @@ def transform(text: str) -> str:
     text = add_dispatch(
         text.replace(PERMISSIVE, REQUIRED)
         .replace(LOCAL_INSTALL, RETRIED_LOCAL_INSTALL)
+        .replace(PRERELEASE_ENV, PRERELEASE_ENV + LATEST_ENV)
+        .replace(CREATE_FLAGS, LATEST_CREATE_FLAGS)
         .replace(RUNNER, RECOVERY_RUNNER)
         .replace(dependency, dependency + "      - build-global-artifacts\n")
         .replace(BUILD, GUARDED_BUILD)
