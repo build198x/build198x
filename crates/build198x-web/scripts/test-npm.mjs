@@ -1,0 +1,101 @@
+// Runs the built @build198x/web (crates/build198x-web/pkg) over the shared
+// image-lint fixtures and checks every case breaks exactly the rules
+// cases.json lists, the same check `build198x image lint` passes in
+// crates/build198x/tests/image_lint_cli.rs. Run scripts/build-npm.sh first.
+//
+//   node crates/build198x-web/scripts/test-npm.mjs
+import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pkg = join(here, '..', 'pkg');
+const fixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image-lint', 'sinclair-zx-spectrum');
+
+const { default: init, lintImage, LintOptions } = await import(join(pkg, 'build198x_web.js'));
+await init({ module_or_path: readFileSync(join(pkg, 'build198x_web_bg.wasm')) });
+
+/** Decodes an 8-bit RGBA, non-interlaced PNG: what the fixtures are. */
+function decodePng(path) {
+  const bytes = readFileSync(path);
+  let at = 8;
+  let width = 0;
+  let height = 0;
+  const data = [];
+  while (at < bytes.length) {
+    const length = bytes.readUInt32BE(at);
+    const type = bytes.toString('latin1', at + 4, at + 8);
+    const body = bytes.subarray(at + 8, at + 8 + length);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      const [depth, colourType, , , interlace] = body.subarray(8, 13);
+      if (depth !== 8 || colourType !== 6 || interlace !== 0) {
+        throw new Error(`${path}: expected 8-bit RGBA without interlacing`);
+      }
+    } else if (type === 'IDAT') {
+      data.push(body);
+    }
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * 4;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const left = x >= 4 ? rgba[y * stride + x - 4] : 0;
+      const up = y > 0 ? rgba[(y - 1) * stride + x] : 0;
+      const upLeft = x >= 4 && y > 0 ? rgba[(y - 1) * stride + x - 4] : 0;
+      let predict = 0;
+      if (filter === 1) predict = left;
+      else if (filter === 2) predict = up;
+      else if (filter === 3) predict = (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - upLeft;
+        const [pa, pb, pc] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - upLeft)];
+        predict = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      } else if (filter !== 0) throw new Error(`${path}: unknown PNG filter ${filter}`);
+      rgba[y * stride + x] = (line[x] + predict) & 0xff;
+    }
+  }
+  return { width, height, rgba };
+}
+
+const { machine, cases } = JSON.parse(readFileSync(join(fixtures, 'cases.json'), 'utf8'));
+let failures = 0;
+for (const { image, mask, rules } of cases) {
+  const sprite = decodePng(join(fixtures, image));
+  const options = new LintOptions();
+  if (mask) {
+    const m = decodePng(join(fixtures, mask));
+    options.setMask(m.rgba, m.width, m.height);
+  }
+  const findings = JSON.parse(lintImage(machine, sprite.rgba, sprite.width, sprite.height, options));
+  options.free();
+  const found = [...new Set(findings.map((f) => f.rule))];
+  const ok = JSON.stringify(found) === JSON.stringify(rules);
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${image}${mask ? ` with ${mask}` : ''}: ${JSON.stringify(found)}${ok ? '' : `, expected ${JSON.stringify(rules)}`}`);
+}
+
+// A bad buffer throws rather than returning findings.
+let threw = false;
+try {
+  lintImage(machine, new Uint8Array(10), 8, 8, new LintOptions());
+} catch {
+  threw = true;
+}
+if (!threw) {
+  failures++;
+  console.log('FAIL a short buffer did not throw');
+}
+
+if (cases.length === 0) {
+  console.log('FAIL cases.json lists no cases');
+  failures++;
+}
+console.log(`${cases.length} cases, ${failures} failures`);
+process.exit(failures === 0 ? 0 : 1);
