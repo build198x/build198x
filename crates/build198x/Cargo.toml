@@ -20,7 +20,7 @@ homepage.workspace = true
 mediaspec198x = { path = "../mediaspec198x", version = "0.1.0" }
 # The image lint shares its cell rule with the converter's pre-pass, so the
 # two can't disagree. Internal: it ships inside this binary, not to crates.io.
-build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.1" }
+build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.2" }
 # The Amiga ADF disk-image library — now its own crate in the format198x org
 # (github.com/format198x/format198x), consumed here from crates.io like any
 # external user. The `adf` subcommand delegates to it.

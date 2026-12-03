@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2](https://github.com/build198x/build198x/compare/build198x-v0.4.1...build198x-v0.4.2) - 2026-12-03
+
+### Fixed
+
+- publish @build198x/web with every build198x release
+
 ## [0.4.1](https://github.com/build198x/build198x/compare/build198x-v0.4.0...build198x-v0.4.1) - 2026-12-03
 
 ### Added
