@@ -51,7 +51,7 @@ mod exit {
     /// The table `--help` prints. It must match `build198x`'s exactly.
     pub const TABLE: &str = "exit codes (the same for every command):\n\
         \x20 0  success\n\
-        \x20 1  check failed: verify found damage, or lint found listings unlike LIST\n\
+        \x20 1  check failed: verify found damage, or a lint found problems\n\
         \x20 2  usage or argument error\n\
         \x20 3  input missing, unreadable or the wrong format\n\
         \x20 4  valid input, but the output can't be built from it (e.g. it doesn't fit)\n\

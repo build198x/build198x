@@ -1,0 +1,14 @@
+{
+"machine": "sinclair-zx-spectrum",
+"cases": [
+  {"image": "reference.png", "mask": "reference-mask.png", "rules": []},
+  {"image": "alternative.png", "mask": "alternative-mask.png", "rules": []},
+  {"image": "wrong-clash.png", "mask": "reference-mask.png", "rules": ["cell-colours"]},
+  {"image": "wrong-bright.png", "mask": null, "rules": ["cell-colours"]},
+  {"image": "wrong-see-through.png", "mask": null, "rules": ["see-through"]},
+  {"image": "wrong-off-palette.png", "mask": "reference-mask.png", "rules": ["off-palette"]},
+  {"image": "wrong-size.png", "mask": null, "rules": ["size"]},
+  {"image": "reference.png", "mask": "wrong-mask-gap.png", "rules": ["mask-gap"]},
+  {"image": "reference.png", "mask": "wrong-mask-colours.png", "rules": ["mask-colours"]}
+]
+}

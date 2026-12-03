@@ -87,7 +87,7 @@ alone. `build198x-adf --help` prints the table.
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | A check ran and said no: `verify` found damage, or `basic lint` found listings unlike what LIST shows. |
+| 1 | A check ran and said no: `verify` found damage, `basic lint` found listings unlike what LIST shows, or `image lint` found an image the machine can't show. |
 | 2 | Usage or argument error. |
 | 3 | An input is missing, unreadable or in the wrong format (including a corrupt disk, or BASIC that won't build). |
 | 4 | The input is valid, but the output can't be built from it: the disk is full, the CODE runs past RAM, the path isn't on the disk. |

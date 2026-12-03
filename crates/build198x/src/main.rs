@@ -16,7 +16,7 @@
 //! | code | meaning |
 //! |------|---------|
 //! | 0 | success |
-//! | 1 | check failed: `adf verify` found damage, or `basic lint` found listings unlike LIST |
+//! | 1 | check failed: `adf verify` found damage, `basic lint` found listings unlike LIST, or `image lint` found an image the machine can't show |
 //! | 2 | usage or argument error |
 //! | 3 | input missing, unreadable or the wrong format |
 //! | 4 | valid input, but the output can't be built from it |
@@ -79,8 +79,9 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// script can act on the code alone. `build198x-adf` prints the same table;
 /// a test holds the two equal.
 mod exit {
-    /// A check ran and said no: `adf verify` found damage, or `basic lint`
-    /// found listings unlike what LIST shows.
+    /// A check ran and said no: `adf verify` found damage, `basic lint`
+    /// found listings unlike what LIST shows, or `image lint` found an image
+    /// the machine can't show.
     pub const CHECK_FAILED: u8 = 1;
     /// A usage or argument error.
     pub const USAGE: u8 = 2;
@@ -99,7 +100,7 @@ mod exit {
     /// The table every `--help` points at.
     pub const TABLE: &str = "exit codes (the same for every command):\n\
         \x20 0  success\n\
-        \x20 1  check failed: verify found damage, or lint found listings unlike LIST\n\
+        \x20 1  check failed: verify found damage, or a lint found problems\n\
         \x20 2  usage or argument error\n\
         \x20 3  input missing, unreadable or the wrong format\n\
         \x20 4  valid input, but the output can't be built from it (e.g. it doesn't fit)\n\
@@ -232,6 +233,9 @@ enum ImageParse {
 }
 
 fn image_command(args: &[String]) -> ExitCode {
+    if args.first().is_some_and(|a| a == "lint") {
+        return image_lint(&args[1..]);
+    }
     match parse_image_args(args) {
         Ok(ImageParse::Help) => {
             println!("{}\n\n{}", image_usage(), exit::POINTER);
@@ -243,6 +247,328 @@ fn image_command(args: &[String]) -> ExitCode {
             ExitCode::from(exit::USAGE)
         }
     }
+}
+
+/// `build198x image lint <sprite.png>... --machine <id> [--mask <m.png>]
+/// [--size WxH] [--paper <index>] [--mode <m>] [--palette <p>]
+/// [--format text|json]` — report where images break what the machine can
+/// show, without changing them. The rules live in `build198x-image-lint`,
+/// which the converter's pre-pass and @build198x/web share.
+fn image_lint(args: &[String]) -> ExitCode {
+    use build198x_image_lint::Options as LintOptions;
+    let (fmt, args) = match adf_take_format(args) {
+        Ok(v) => v,
+        Err(e) => return image_lint_arg_error(&e),
+    };
+    let mut paths: Vec<&String> = Vec::new();
+    let mut machine: Option<&String> = None;
+    let mut mask: Option<&String> = None;
+    let mut mode: Option<&String> = None;
+    let mut palette: Option<&String> = None;
+    let mut size: Option<(u32, u32)> = None;
+    let mut paper: Option<u8> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let mut value = || {
+            i += 1;
+            args.get(i).ok_or_else(|| format!("{flag} needs a value"))
+        };
+        let parsed: Result<(), String> = match flag {
+            "--help" | "-h" => {
+                println!("{}\n\n{}", image_lint_usage(), exit::POINTER);
+                return ExitCode::SUCCESS;
+            }
+            "--machine" => value().map(|v| machine = Some(v)),
+            "--mask" => value().map(|v| mask = Some(v)),
+            "--mode" => value().map(|v| mode = Some(v)),
+            "--palette" => value().map(|v| palette = Some(v)),
+            "--size" => value().and_then(|v| {
+                let parse = |s: &str| s.parse::<u32>().ok().filter(|&n| n > 0);
+                match v.split_once(['x', 'X']) {
+                    Some((w, h)) if parse(w).is_some() && parse(h).is_some() => {
+                        size = parse(w).zip(parse(h));
+                        Ok(())
+                    }
+                    _ => Err(format!(
+                        "--size takes WIDTHxHEIGHT, such as 16x16, not `{v}`"
+                    )),
+                }
+            }),
+            "--paper" => value().and_then(|v| {
+                v.parse::<u8>()
+                    .map(|n| paper = Some(n))
+                    .map_err(|_| format!("--paper takes a palette index, not `{v}`"))
+            }),
+            other if other.starts_with('-') && other.len() > 1 => {
+                Err(format!("unknown flag `{other}`"))
+            }
+            _ => {
+                paths.push(&args[i]);
+                Ok(())
+            }
+        };
+        if let Err(e) = parsed {
+            return image_lint_arg_error(&e);
+        }
+        i += 1;
+    }
+    if paths.is_empty() {
+        return image_lint_arg_error("no image given");
+    }
+    let Some(machine) = machine else {
+        return image_lint_arg_error("no machine given (--machine <id>)");
+    };
+    if mask.is_some() && paths.len() > 1 {
+        return image_lint_arg_error("--mask goes with one image, not several");
+    }
+    let mask_pixels = match mask.map(|path| image_lint_read(path)).transpose() {
+        Ok(m) => m,
+        Err((code, message)) => {
+            eprintln!("{message}");
+            return ExitCode::from(code);
+        }
+    };
+
+    let mut failed: Option<u8> = None;
+    let mut found: Vec<(&str, build198x_image_lint::Finding)> = Vec::new();
+    for path in paths {
+        let image = match image_lint_read(path) {
+            Ok(image) => image,
+            Err((code, message)) => {
+                eprintln!("{message}");
+                failed = failed.or(Some(code));
+                continue;
+            }
+        };
+        let options = LintOptions {
+            mode: mode.map(String::as_str),
+            palette: palette.map(String::as_str),
+            size,
+            paper,
+            mask: mask_pixels.as_ref().map(image_lint_pixels),
+        };
+        match build198x_image_lint::lint(machine, image_lint_pixels(&image), &options) {
+            Ok(findings) => found.extend(findings.into_iter().map(|f| (path.as_str(), f))),
+            Err(build198x_image_lint::Error::Empty) => {
+                eprintln!("build198x image lint: {path}: the image has no pixels");
+                failed = failed.or(Some(exit::INPUT));
+            }
+            Err(e) => return image_lint_arg_error(&e.to_string()),
+        }
+    }
+
+    match fmt {
+        AdfFormat::Text => {
+            for (path, f) in &found {
+                match f.cell() {
+                    Some(c) => println!(
+                        "{path}:cell {},{}: {}: {}",
+                        c.column,
+                        c.row,
+                        f.rule(),
+                        image_lint_message(f)
+                    ),
+                    None => println!("{path}: {}: {}", f.rule(), image_lint_message(f)),
+                }
+            }
+        }
+        AdfFormat::Json => println!("{}", image_lint_json(machine, &found)),
+    }
+    // An image that couldn't be read outranks findings: the lint didn't finish.
+    match failed {
+        Some(code) => ExitCode::from(code),
+        None if !found.is_empty() => ExitCode::from(exit::CHECK_FAILED),
+        None => ExitCode::SUCCESS,
+    }
+}
+
+/// An image decoded to RGBA, alpha kept.
+struct RgbaImage {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn image_lint_pixels(image: &RgbaImage) -> build198x_image_lint::Pixels<'_> {
+    build198x_image_lint::Pixels {
+        width: image.width,
+        height: image.height,
+        rgba: &image.rgba,
+    }
+}
+
+/// Reads and decodes one image, with the converter's pixel-count cap checked
+/// before the full decode.
+fn image_lint_read(path: &str) -> Result<RgbaImage, (u8, String)> {
+    let fail = |message: String| (exit::INPUT, format!("build198x image lint: {message}"));
+    let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read {path}: {e}")))?;
+    if let Some((w, h)) = image::ImageReader::new(std::io::Cursor::new(&bytes[..]))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        && u64::from(w) * u64::from(h) > normalise::MAX_PIXELS
+    {
+        return Err(fail(format!(
+            "cannot decode {path}: {w}x{h} is above the {} pixel cap",
+            normalise::MAX_PIXELS
+        )));
+    }
+    let decoded = image::load_from_memory(&bytes)
+        .map_err(|e| fail(format!("cannot decode {path}: {e}")))?
+        .to_rgba8();
+    Ok(RgbaImage {
+        width: decoded.width(),
+        height: decoded.height(),
+        rgba: decoded.into_raw(),
+    })
+}
+
+fn image_lint_message(f: &build198x_image_lint::Finding) -> String {
+    use build198x_image_lint::Finding;
+    let hex = |c: mediaspec198x::Rgb| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+    let pixels = |n: u32| {
+        if n == 1 {
+            "1 pixel".to_owned()
+        } else {
+            format!("{n} pixels")
+        }
+    };
+    match f {
+        Finding::Size {
+            width,
+            height,
+            expected: Some((w, h)),
+            ..
+        } if (width, height) != (w, h) => {
+            format!("the image is {width}x{height}; it should be {w}x{h}")
+        }
+        Finding::Size {
+            width,
+            height,
+            cell_width,
+            cell_height,
+            ..
+        } => {
+            format!("{width}x{height} isn't whole {cell_width}x{cell_height} cells")
+        }
+        Finding::MaskSize {
+            width,
+            height,
+            mask_width,
+            mask_height,
+        } => {
+            format!(
+                "the mask is {mask_width}x{mask_height}, the image {width}x{height}, so it wasn't compared"
+            )
+        }
+        Finding::SeeThrough { pixels: n, .. } => {
+            format!(
+                "{} not fully opaque; this machine has no see-through pixels, so use a mask",
+                pixels(*n)
+            )
+        }
+        Finding::OffPalette {
+            colour,
+            pixels: n,
+            nearest,
+            ..
+        } => {
+            format!(
+                "{} of {} not in the palette; the nearest is colour {nearest}",
+                pixels(*n),
+                hex(*colour)
+            )
+        }
+        Finding::CellColours { colours, .. } => {
+            let list: Vec<String> = colours.iter().map(u8::to_string).collect();
+            format!(
+                "colours {} break the cell's rule: one ink and one paper, from the same BRIGHT half",
+                list.join(", ")
+            )
+        }
+        Finding::MaskColours { pixels: n, .. } => {
+            format!("{} of the mask neither black nor white", pixels(*n))
+        }
+        Finding::MaskGap { pixels: n, .. } => {
+            format!(
+                "{} of the sprite over white in the mask, so the background would show through",
+                pixels(*n)
+            )
+        }
+    }
+}
+
+fn image_lint_json(machine: &str, found: &[(&str, build198x_image_lint::Finding)]) -> String {
+    use build198x_image_lint::Finding;
+    let findings: Vec<String> = found
+        .iter()
+        .map(|(path, f)| {
+            let cell = f.cell().map_or_else(
+                || "null".to_owned(),
+                |c| format!("{{\"column\":{},\"row\":{}}}", c.column, c.row),
+            );
+            let detail = match f {
+                Finding::Size { width, height, expected, cell_width, cell_height } => format!(
+                    "\"width\":{width},\"height\":{height},\"expected\":{},\"cell_width\":{cell_width},\"cell_height\":{cell_height}",
+                    expected.map_or_else(|| "null".to_owned(), |(w, h)| format!("[{w},{h}]"))
+                ),
+                Finding::MaskSize { width, height, mask_width, mask_height } => format!(
+                    "\"width\":{width},\"height\":{height},\"mask_width\":{mask_width},\"mask_height\":{mask_height}"
+                ),
+                Finding::OffPalette { colour, pixels, nearest, .. } => format!(
+                    "\"colour\":\"#{:02x}{:02x}{:02x}\",\"pixels\":{pixels},\"nearest\":{nearest}",
+                    colour.r, colour.g, colour.b
+                ),
+                Finding::CellColours { colours, .. } => format!(
+                    "\"colours\":[{}]",
+                    colours.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
+                ),
+                Finding::SeeThrough { pixels, .. }
+                | Finding::MaskColours { pixels, .. }
+                | Finding::MaskGap { pixels, .. } => format!("\"pixels\":{pixels}"),
+            };
+            format!(
+                "{{\"path\":\"{}\",\"rule\":\"{}\",\"cell\":{cell},{detail},\"message\":\"{}\"}}",
+                json_escape(path),
+                f.rule(),
+                json_escape(&image_lint_message(f))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"tool_version\":\"{}\",\"machine\":\"{}\",\"findings\":[{}]}}",
+        json_escape(env!("CARGO_PKG_VERSION")),
+        json_escape(machine),
+        findings.join(",")
+    )
+}
+
+fn image_lint_arg_error(msg: &str) -> ExitCode {
+    eprintln!("build198x image lint: {msg}\n\n{}", image_lint_usage());
+    ExitCode::from(exit::USAGE)
+}
+
+fn image_lint_usage() -> String {
+    format!(
+        "{name} image lint — check images against what the machine can show\n\n\
+         usage:\n\
+         \x20 {name} image lint <image.png>... --machine <id> [--mask <mask.png>] [--size WxH]\n\
+         \x20     [--paper <index>] [--mode <m>] [--palette <p>] [--format text|json]\n\n\
+         Prints path:cell column,row: rule: message for each finding, and never\n\
+         changes an image. Spectrum only for now. The rules:\n\
+         \x20 size          not whole cells, or not the --size given\n\
+         \x20 mask-size     the mask isn't the image's size\n\
+         \x20 see-through   a pixel that isn't fully opaque (the Spectrum has none)\n\
+         \x20 off-palette   a colour the machine can't show\n\
+         \x20 cell-colours  more than one ink and one paper, or mixed BRIGHT halves\n\
+         \x20 mask-colours  a mask pixel that's neither black nor white\n\
+         \x20 mask-gap      a sprite pixel with white under it in the mask\n\n\
+         The mask is black where the sprite covers the background and white\n\
+         where it shows through. The sprite's shape is every pixel that isn't\n\
+         its paper colour (--paper, black unless given).",
+        name = env!("CARGO_PKG_NAME")
+    )
 }
 
 /// Fetch the value following a flag.
@@ -1341,6 +1667,7 @@ fn top_usage() -> String {
         "{name} — the 198x build-tools pipeline\n\n\
          usage:\n\
          \x20 {name} image <input.png> [more inputs...] --machine <id> --format <f> [options]\n\
+         \x20 {name} image lint <image.png>... --machine <id> [--mask <mask.png>] [--size WxH]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
