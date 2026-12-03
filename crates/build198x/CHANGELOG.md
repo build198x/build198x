@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/build198x/build198x/compare/build198x-v0.4.0...build198x-v0.4.1) - 2026-12-03
+
+### Added
+
+- report where an image breaks what the machine can show
+
 ## [0.4.0](https://github.com/build198x/build198x/compare/build198x-v0.3.3...build198x-v0.4.0) - 2026-12-01
 
 ### Changed
