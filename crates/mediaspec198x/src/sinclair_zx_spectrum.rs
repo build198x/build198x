@@ -19,10 +19,15 @@
 //! **Border:** the synthesis documents border *timing* (T-state budgets for
 //! border-time work, § 8) but no paper-relative border pixel geometry, so
 //! [`MachineGraphics::border`]-level data is `None` here.
+//!
+//! **Sprites:** the Spectrum has no sprite hardware. Its one profile is the
+//! software masked sprite, authored from
+//! `reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md`
+//! §§ 2.2–2.3 and the bit order in the synthesis above (§ 3).
 
 use crate::{
-    CellGrid, ConstraintRule, MachineGraphics, NamedPalette, PaletteModel, Ratio, Rgb, ScreenMode,
-    rgb,
+    CellGrid, ConstraintRule, MachineGraphics, NamedPalette, PaletteModel, PixelEncoding, Ratio,
+    Rgb, ScreenMode, ShowThrough, SpriteColour, SpriteLayout, SpriteProfile, rgb,
 };
 
 /// `emu198x-v1`: transcription of Emu198x's Spectrum palette — the charter's
@@ -57,6 +62,35 @@ const EMU198X_V1: &[Rgb] = &[
 // § 4 — the labelled exception covers Emu198x's own tables, nothing else).
 // Re-add it (as e.g. `levels192-v1`) once a primary-library (`reference/`)
 // source documents those levels with provenance.
+
+/// The software masked sprite: drawn into the standard screen's bitmap, so
+/// it takes the screen's 1 bit per pixel and its attribute rule.
+const SOFTWARE_MASKED: SpriteProfile = SpriteProfile {
+    name: "software-masked",
+    mode: "standard",
+    // Sprite rows are written a byte at a time into screen bytes of 8
+    // pixels (zx-spectrum-software-engines.md § 2.3, steps 5–6), so widths
+    // are whole bytes; any number of rows can be drawn.
+    width_step: 8,
+    height_step: 1,
+    max_width: None,
+    max_height: None,
+    // 1 bit per pixel, leftmost pixel in bit 7:
+    // syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md § 3.
+    pixels: PixelEncoding::Packed { bits_per_pixel: 1 },
+    colour: SpriteColour::ScreenCells,
+    // screen' = (screen AND mask) OR data; mask 1 = background shows,
+    // 0 = covered: zx-spectrum-software-engines.md §§ 2.2–2.3.
+    show_through: ShowThrough::Mask,
+    // Separate blocks are the family's layout, chosen for teaching
+    // (Code198x/docs/plans/2026-12-03-sprite-course.md, "Decided").
+    layout: SpriteLayout::SeparateBlocks,
+    notes: "Pre-shifted copies for pixel-by-pixel movement, and \
+            interleaved mask-and-data pairs as lib-spectrum stores them, \
+            exist but are not modelled. Source: \
+            reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md \
+            \u{a7}\u{a7} 2.2\u{2013}2.3.",
+};
 
 /// The ZX Spectrum graphics description.
 pub const MACHINE: MachineGraphics = MachineGraphics {
@@ -94,4 +128,5 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
     notes: "FLASH (attribute bit 7) exists but is out of converter scope; \
             converted images ship FLASH=0. Source: \
             syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md \u{a7} 7.",
+    sprites: &[SOFTWARE_MASKED],
 };

@@ -9,7 +9,10 @@
 //! mechanically — any edit to a shipped table fails the test and forces a
 //! new `…-v2` name instead.
 
-use mediaspec198x::{ConstraintRule, PaletteModel, Ratio, Rgb, machine, rgb};
+use mediaspec198x::{
+    ConstraintRule, PaletteModel, PixelEncoding, Ratio, Rgb, ShowThrough, SpriteColour,
+    SpriteLayout, machine, rgb,
+};
 
 /// Spectrum paper is 256×192 with 32×24 cells of 8×8
 /// (`syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md` §§ 1, 6).
@@ -23,6 +26,28 @@ fn spectrum_standard_mode_geometry() {
     assert_eq!(mode.paper_width / u16::from(cell.width), 32);
     assert_eq!(mode.paper_height / u16::from(cell.height), 24);
     assert_eq!(cell.free_colours, 2); // INK + PAPER
+    assert_eq!(mode.constraint, ConstraintRule::SpectrumAttr);
+}
+
+/// The Spectrum's sprites are software masked sprites drawn into the
+/// standard screen: whole-byte widths, 1 bit per pixel, the attribute rule,
+/// and a mask ANDed under the data
+/// (`reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md`
+/// §§ 2.2–2.3; `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md`
+/// § 3).
+#[test]
+fn spectrum_software_masked_sprite() {
+    let m = machine("sinclair-zx-spectrum").expect("machine");
+    assert_eq!(m.sprites.len(), 1, "the Spectrum has no sprite hardware");
+    let sprite = m.sprite("software-masked").expect("sprite profile");
+    assert_eq!(sprite.mode, "standard");
+    assert_eq!((sprite.width_step, sprite.height_step), (8, 1));
+    assert_eq!((sprite.max_width, sprite.max_height), (None, None));
+    assert_eq!(sprite.pixels, PixelEncoding::Packed { bits_per_pixel: 1 });
+    assert_eq!(sprite.colour, SpriteColour::ScreenCells);
+    assert_eq!(sprite.show_through, ShowThrough::Mask);
+    assert_eq!(sprite.layout, SpriteLayout::SeparateBlocks);
+    let mode = m.mode(sprite.mode).expect("sprite mode");
     assert_eq!(mode.constraint, ConstraintRule::SpectrumAttr);
 }
 
