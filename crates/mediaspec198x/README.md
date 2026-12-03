@@ -17,6 +17,15 @@ constant: no dependencies, no allocation, diffable in review. That is
 load-bearing, not tidiness — Emu198x consumes this crate to validate its
 renderers and must never inherit an image or palette dependency graph.
 
+## Sprites
+
+A machine's sprite profiles say what a sprite can be: its sizes, how its pixels become bytes, where its colours come from, how the background shows through, and the byte layout. The Spectrum has one, `software-masked`, drawn into the standard screen. `build198x image sprite` and `@build198x/web` encode sprites from these profiles.
+
+```rust
+let spectrum = mediaspec198x::machine("sinclair-zx-spectrum").unwrap();
+let sprite = spectrum.sprite("software-masked").unwrap();
+```
+
 ## Palettes
 
 Fixed-palette machines (Spectrum, C64) carry **named interpretations** that are

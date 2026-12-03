@@ -163,4 +163,5 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
             modelled. Source: \
             syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md \
             \u{a7}\u{a7} 5\u{2013}6.",
+    sprites: &[],
 };

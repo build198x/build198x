@@ -81,4 +81,5 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
             but are out of wave-1 converter scope (see module docs). Source: \
             syntheses/commodore-amiga/amiga-graphics-display.md \
             \u{a7}\u{a7} 1.7, 2.2\u{2013}2.3.",
+    sprites: &[],
 };

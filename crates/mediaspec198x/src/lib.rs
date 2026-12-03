@@ -54,6 +54,10 @@ pub struct MachineGraphics {
     /// Free-form scope notes: hardware features that exist but are
     /// deliberately not modelled (FLASH, EHB, HAM, …), with their sources.
     pub notes: &'static str,
+    /// The kinds of sprite this spec models for the machine: software
+    /// sprites drawn into a screen mode, or hardware sprites. Empty until a
+    /// machine's sprites are authored.
+    pub sprites: &'static [SpriteProfile],
 }
 
 impl MachineGraphics {
@@ -78,6 +82,12 @@ impl MachineGraphics {
     #[must_use]
     pub fn default_palette(&self) -> Option<&NamedPalette> {
         self.interpretation(self.default_interpretation?)
+    }
+
+    /// Find a sprite profile by name.
+    #[must_use]
+    pub fn sprite(&self, name: &str) -> Option<&SpriteProfile> {
+        self.sprites.iter().find(|s| s.name == name)
     }
 }
 
@@ -212,6 +222,101 @@ pub struct BorderGeometry {
     pub right: u16,
     pub top: u16,
     pub bottom: u16,
+}
+
+/// One kind of sprite a machine can show: its sizes, how its pixels become
+/// bytes, where its colours come from, and how the background shows
+/// through it.
+///
+/// The axes are shared with the tile-machine model planned for `build198x
+/// tiles` (`Build198x/build198x/docs/plans/2026-12-01-nes-tiles.md`), so a
+/// machine's sprites and tiles are described in the same terms.
+///
+/// `#[non_exhaustive]`: hardware-sprite machines will add fields (sprites
+/// per line, shared colours); consume via the spec's data, never by literal
+/// construction outside this crate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub struct SpriteProfile {
+    /// Profile name, unique within the machine, e.g. `"software-masked"`.
+    pub name: &'static str,
+    /// The screen mode whose palette applies, and whose cell rule applies
+    /// too when [`SpriteColour::ScreenCells`] is the colour source.
+    pub mode: &'static str,
+    /// Allowed widths are whole multiples of this, in mode pixels.
+    pub width_step: u8,
+    /// Allowed heights are whole multiples of this, in mode pixels.
+    pub height_step: u8,
+    /// The widest sprite, where the hardware sets one; `None` for software
+    /// sprites, which any size of screen can hold.
+    pub max_width: Option<u16>,
+    /// The tallest sprite, where the hardware sets one.
+    pub max_height: Option<u16>,
+    /// How pixels become bytes.
+    pub pixels: PixelEncoding,
+    /// Where the sprite's colours come from.
+    pub colour: SpriteColour,
+    /// How the background shows through the sprite.
+    pub show_through: ShowThrough,
+    /// The order the sprite's bytes are stored in.
+    pub layout: SpriteLayout,
+    /// Free-form scope notes: what exists but isn't modelled, with sources.
+    pub notes: &'static str,
+}
+
+/// How a sprite's or tile's pixels become bytes.
+///
+/// `#[non_exhaustive]`: planar layouts (separate planes per tile, planes
+/// interleaved per row) arrive with the machines that use them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum PixelEncoding {
+    /// Pixels packed side by side, `bits_per_pixel` each, the leftmost pixel
+    /// in the byte's most significant bits.
+    Packed {
+        /// Bits per pixel: 1, 2, 4 or 8.
+        bits_per_pixel: u8,
+    },
+}
+
+/// Where a sprite's colours come from.
+///
+/// `#[non_exhaustive]`: hardware sprites with their own colour registers
+/// arrive with the machines that have them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum SpriteColour {
+    /// The sprite is drawn into the screen, so the profile's screen mode's
+    /// cell rule applies to it, cell by cell.
+    ScreenCells,
+}
+
+/// How the background shows through a sprite.
+///
+/// `#[non_exhaustive]`: a see-through colour index, as hardware sprites
+/// use, arrives with the machines that have one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum ShowThrough {
+    /// A separate 1-bit mask, the sprite's size, drawn as
+    /// `screen' = (screen AND mask) OR data`: a mask bit of 0 covers the
+    /// background and 1 lets it show.
+    Mask,
+}
+
+/// The order a sprite's bytes are stored in.
+///
+/// `#[non_exhaustive]`: hardware layouts, and interleaved mask-and-data
+/// pairs, arrive when something needs them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum SpriteLayout {
+    /// Rows top to bottom, each row's bytes left to right. A mask, where
+    /// there is one, is a separate block in the same order; colour
+    /// attributes, where there are any, are a third block, one byte per
+    /// cell, cells left to right and then top to bottom. A sheet repeats
+    /// the blocks for each frame, frames in reading order.
+    SeparateBlocks,
 }
 
 /// How colour works on a machine.
