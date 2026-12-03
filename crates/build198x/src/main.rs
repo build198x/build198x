@@ -236,6 +236,9 @@ fn image_command(args: &[String]) -> ExitCode {
     if args.first().is_some_and(|a| a == "lint") {
         return image_lint(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "sprite") {
+        return image_sprite(&args[1..]);
+    }
     match parse_image_args(args) {
         Ok(ImageParse::Help) => {
             println!("{}\n\n{}", image_usage(), exit::POINTER);
@@ -398,10 +401,15 @@ fn image_lint_pixels(image: &RgbaImage) -> build198x_image_lint::Pixels<'_> {
     }
 }
 
-/// Reads and decodes one image, with the converter's pixel-count cap checked
-/// before the full decode.
+/// Reads and decodes one image for `image lint`.
 fn image_lint_read(path: &str) -> Result<RgbaImage, (u8, String)> {
-    let fail = |message: String| (exit::INPUT, format!("build198x image lint: {message}"));
+    image_read("lint", path)
+}
+
+/// Reads and decodes one image for an `image` verb, with the converter's
+/// pixel-count cap checked before the full decode.
+fn image_read(verb: &str, path: &str) -> Result<RgbaImage, (u8, String)> {
+    let fail = |message: String| (exit::INPUT, format!("build198x image {verb}: {message}"));
     let bytes = std::fs::read(path).map_err(|e| fail(format!("cannot read {path}: {e}")))?;
     if let Some((w, h)) = image::ImageReader::new(std::io::Cursor::new(&bytes[..]))
         .with_guessed_format()
@@ -542,6 +550,211 @@ fn image_lint_usage() -> String {
          The mask is black where the sprite covers the background and white\n\
          where it shows through. The sprite's shape is every pixel that isn't\n\
          its paper colour (--paper, black unless given).",
+        name = env!("CARGO_PKG_NAME")
+    )
+}
+
+/// `build198x image sprite <art.png> --machine <id> -o <name> [--mask
+/// <mask.png>] [--frame WxH] [--paper <index>] [--profile <p>] [--palette
+/// <p>] [--force]` — encode lint-clean art as the machine's sprite bytes. The
+/// encoder lives in `build198x-image-lint`, which @build198x/web shares, so a
+/// lesson page and this command write the same bytes.
+fn image_sprite(args: &[String]) -> ExitCode {
+    use build198x_image_lint::{EncodeError, SpriteOptions};
+    let mut art: Option<&String> = None;
+    let mut machine: Option<&String> = None;
+    let mut output: Option<&String> = None;
+    let mut mask: Option<&String> = None;
+    let mut profile: Option<&String> = None;
+    let mut palette: Option<&String> = None;
+    let mut frame: Option<(u32, u32)> = None;
+    let mut paper: Option<u8> = None;
+    let mut force = false;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let mut value = || {
+            i += 1;
+            args.get(i).ok_or_else(|| format!("{flag} needs a value"))
+        };
+        let parsed: Result<(), String> = match flag {
+            "--help" | "-h" => {
+                println!("{}\n\n{}", image_sprite_usage(), exit::POINTER);
+                return ExitCode::SUCCESS;
+            }
+            "--machine" => value().map(|v| machine = Some(v)),
+            "-o" | "--output" => value().map(|v| output = Some(v)),
+            "--mask" => value().map(|v| mask = Some(v)),
+            "--profile" => value().map(|v| profile = Some(v)),
+            "--palette" => value().map(|v| palette = Some(v)),
+            "--frame" => value().and_then(|v| {
+                let parse = |s: &str| s.parse::<u32>().ok().filter(|&n| n > 0);
+                match v.split_once(['x', 'X']) {
+                    Some((w, h)) if parse(w).is_some() && parse(h).is_some() => {
+                        frame = parse(w).zip(parse(h));
+                        Ok(())
+                    }
+                    _ => Err(format!(
+                        "--frame takes WIDTHxHEIGHT, such as 16x16, not `{v}`"
+                    )),
+                }
+            }),
+            "--paper" => value().and_then(|v| {
+                v.parse::<u8>()
+                    .map(|n| paper = Some(n))
+                    .map_err(|_| format!("--paper takes a palette index, not `{v}`"))
+            }),
+            "--force" => {
+                force = true;
+                Ok(())
+            }
+            other if other.starts_with('-') && other.len() > 1 => {
+                Err(format!("unknown flag `{other}`"))
+            }
+            _ if art.is_some() => Err("one image at a time; a sheet holds many frames".to_owned()),
+            _ => {
+                art = Some(&args[i]);
+                Ok(())
+            }
+        };
+        if let Err(e) = parsed {
+            return image_sprite_arg_error(&e);
+        }
+        i += 1;
+    }
+    let Some(art) = art else {
+        return image_sprite_arg_error("no image given");
+    };
+    let Some(machine) = machine else {
+        return image_sprite_arg_error("no machine given (--machine <id>)");
+    };
+    let Some(output) = output else {
+        return image_sprite_arg_error("no output given (-o <name>)");
+    };
+    let path_of = |suffix: &str| PathBuf::from(format!("{output}{suffix}"));
+    let mut outputs = vec![path_of(".bin"), path_of(".attr.bin")];
+    if mask.is_some() {
+        outputs.insert(1, path_of(".mask.bin"));
+    }
+    if !force && let Some(existing) = outputs.iter().find(|p| p.exists()) {
+        eprintln!(
+            "build198x image sprite: output {} exists (pass --force to overwrite)",
+            existing.display()
+        );
+        return ExitCode::from(exit::OUTPUT);
+    }
+
+    let read = |path: &str| image_read("sprite", path);
+    let (image, mask_image) = match (read(art), mask.map(|m| read(m)).transpose()) {
+        (Ok(image), Ok(mask_image)) => (image, mask_image),
+        (Err((code, message)), _) | (_, Err((code, message))) => {
+            eprintln!("{message}");
+            return ExitCode::from(code);
+        }
+    };
+    let options = SpriteOptions {
+        profile: profile.map(String::as_str),
+        palette: palette.map(String::as_str),
+        paper,
+        mask: mask_image.as_ref().map(image_lint_pixels),
+        frame,
+    };
+    let sprite = match build198x_image_lint::encode_sprite(
+        machine,
+        image_lint_pixels(&image),
+        &options,
+    ) {
+        Ok(sprite) => sprite,
+        Err(EncodeError::Findings(findings)) => {
+            for f in &findings {
+                match f.cell() {
+                    Some(c) => eprintln!(
+                        "{art}:cell {},{}: {}: {}",
+                        c.column,
+                        c.row,
+                        f.rule(),
+                        image_lint_message(f)
+                    ),
+                    None => eprintln!("{art}: {}: {}", f.rule(), image_lint_message(f)),
+                }
+            }
+            eprintln!(
+                "build198x image sprite: {art} breaks what the machine can show; nothing written \
+                     (`build198x image lint` explains each rule)"
+            );
+            return ExitCode::from(exit::BUILD);
+        }
+        Err(e @ EncodeError::FrameSize { .. }) => {
+            eprintln!("build198x image sprite: {e}; nothing written");
+            return ExitCode::from(exit::BUILD);
+        }
+        Err(EncodeError::Lint(build198x_image_lint::Error::Empty)) => {
+            eprintln!("build198x image sprite: {art}: the image has no pixels");
+            return ExitCode::from(exit::INPUT);
+        }
+        Err(e) => return image_sprite_arg_error(&e.to_string()),
+    };
+
+    let bitmap: Vec<u8> = sprite
+        .frames
+        .iter()
+        .flat_map(|f| f.bitmap.clone())
+        .collect();
+    let attributes: Vec<u8> = sprite
+        .frames
+        .iter()
+        .flat_map(|f| f.attributes.clone())
+        .collect();
+    let mut blocks = vec![(path_of(".bin"), bitmap)];
+    if mask.is_some() {
+        let masks = sprite
+            .frames
+            .iter()
+            .flat_map(|f| f.mask.clone().unwrap_or_default())
+            .collect();
+        blocks.push((path_of(".mask.bin"), masks));
+    }
+    blocks.push((path_of(".attr.bin"), attributes));
+    for (path, bytes) in &blocks {
+        if let Err(e) = write_atomic(path, bytes) {
+            eprintln!("build198x image sprite: {e}");
+            return ExitCode::from(exit::OUTPUT);
+        }
+    }
+    println!(
+        "{art}: {} frame{} of {}x{}",
+        sprite.frames.len(),
+        if sprite.frames.len() == 1 { "" } else { "s" },
+        sprite.frame_width,
+        sprite.frame_height
+    );
+    for (path, bytes) in &blocks {
+        println!("  wrote {} ({} bytes)", path.display(), bytes.len());
+    }
+    ExitCode::SUCCESS
+}
+
+fn image_sprite_arg_error(msg: &str) -> ExitCode {
+    eprintln!("build198x image sprite: {msg}\n\n{}", image_sprite_usage());
+    ExitCode::from(exit::USAGE)
+}
+
+fn image_sprite_usage() -> String {
+    format!(
+        "{name} image sprite — encode sprite art as the bytes a program draws\n\n\
+         usage:\n\
+         \x20 {name} image sprite <art.png> --machine <id> -o <name> [--mask <mask.png>]\n\
+         \x20     [--frame WxH] [--paper <index>] [--profile <p>] [--palette <p>] [--force]\n\n\
+         Writes the machine's sprite blocks as binary files an assembler includes\n\
+         with INCBIN. For the Spectrum:\n\
+         \x20 <name>.bin       bitmap: rows top to bottom, bytes left to right,\n\
+         \x20                  leftmost pixel in bit 7, 1 = ink\n\
+         \x20 <name>.mask.bin  mask, with --mask: same order, 0 covers, 1 shows\n\
+         \x20 <name>.attr.bin  one attribute byte per 8x8 cell, left to right, then down\n\n\
+         --frame cuts a sheet into frames, read across and then down; each file\n\
+         holds its block for every frame in that order. Art the machine can't\n\
+         show is refused with the lint's findings, and nothing is written.\n\
+         Spectrum only for now.",
         name = env!("CARGO_PKG_NAME")
     )
 }
@@ -1643,6 +1856,7 @@ fn top_usage() -> String {
          usage:\n\
          \x20 {name} image <input.png> [more inputs...] --machine <id> --format <f> [options]\n\
          \x20 {name} image lint <image.png>... --machine <id> [--mask <mask.png>] [--size WxH]\n\
+         \x20 {name} image sprite <art.png> --machine <id> -o <name> [--mask <mask.png>] [--frame WxH]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
