@@ -2,7 +2,10 @@
 # show. Shared by `build198x image lint`, the converter's pre-pass and the
 # browser build (@build198x/web), so all three apply one rule. It depends
 # only on mediaspec198x: the browser build must not pull in the converter's
-# image decoders. Plan: docs/plans/2026-12-03-image-lint.md.
+# image decoders. Plan: docs/plans/2026-12-03-image-lint.md. It also holds
+# the sprite encoder, which refuses art the lint finds fault with, so the CLI
+# and the browser build encode sprites the same way
+# (decisions/demand-gate-sprites.md).
 [package]
 name = "build198x-image-lint"
 description = "Lint an image against what a retro machine's display can show."

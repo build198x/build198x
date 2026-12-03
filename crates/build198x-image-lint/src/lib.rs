@@ -14,8 +14,16 @@
 //!
 //! Spectrum first. A machine whose mode has another constraint rule returns
 //! [`Error::Unsupported`] until its rule is added here.
+//!
+//! [`encode_sprite`] turns lint-clean art into the bytes a program draws,
+//! following the machine's sprite profile. It runs the lint first and
+//! refuses art with findings.
 
 use mediaspec198x::{ConstraintRule, Rgb};
+
+mod sprite;
+
+pub use sprite::{EncodeError, Frame, Sprite, SpriteOptions, encode_sprite};
 
 /// An image as RGBA bytes, four per pixel, row by row.
 #[derive(Clone, Copy, Debug)]
