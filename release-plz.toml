@@ -144,3 +144,13 @@ name = "build198x-image-lint"
 publish = false
 git_tag_enable = false
 changelog_update = false
+
+# build198x-web: the WebAssembly build, released only to npm as
+# @build198x/web, by .github/workflows/publish-npm.yml from a build198x-vX.Y.Z
+# tag. Its npm version lives in [package.metadata.npm], so it needs no tag or
+# changelog here.
+[[package]]
+name = "build198x-web"
+publish = false
+git_tag_enable = false
+changelog_update = false
