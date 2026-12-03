@@ -1,4 +1,5 @@
-//! Build198x in the browser: the image lint, through `wasm-bindgen`.
+//! Build198x in the browser: the image lint and the sprite encoder, through
+//! `wasm-bindgen`.
 //!
 //! ```js
 //! import init, { lintImage, LintOptions } from '@build198x/web';
@@ -14,8 +15,27 @@
 //! --format json` prints, without `path` and `message`: the page writes its
 //! own explanation. The rules are in `build198x-image-lint`, which the CLI and
 //! the converter share, so the browser can't disagree with either.
+//!
+//! ```js
+//! import { encodeSprite, spriteProfile, SpriteOptions } from '@build198x/web';
+//! const profile = JSON.parse(spriteProfile('sinclair-zx-spectrum'));
+//! const options = new SpriteOptions();
+//! options.setMask(maskRgba, 16, 16);
+//! const sprite = JSON.parse(encodeSprite('sinclair-zx-spectrum', rgba, 16, 16, options));
+//! options.free();
+//! ```
+//!
+//! `spriteProfile` gives an editor what it needs to draw within the
+//! machine's limits. `encodeSprite` returns the findings when the art breaks
+//! them, and otherwise the bytes `build198x image sprite` writes.
 
-use build198x_image_lint::{Options, Pixels, lint};
+use build198x_image_lint::{
+    EncodeError, Options, Pixels, SpriteOptions as EncodeOptions, encode_sprite, lint, mask_rules,
+    sprite_profile,
+};
+use mediaspec198x::{
+    PaletteModel, PixelEncoding, ShowThrough, SpriteColour, SpriteLayout, SpriteProfile,
+};
 use wasm_bindgen::prelude::*;
 
 /// What to lint against, beyond the machine. Every setting is optional.
@@ -124,6 +144,246 @@ fn lint_json(
     Ok(format!("[{}]", objects.join(",")))
 }
 
+/// What to encode, beyond the machine. Every setting is optional.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct SpriteOptions {
+    profile: Option<String>,
+    palette: Option<String>,
+    paper: Option<u8>,
+    mask: Option<(Vec<u8>, u32, u32)>,
+    frame: Option<(u32, u32)>,
+}
+
+#[wasm_bindgen]
+impl SpriteOptions {
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The sprite profile, by name; the machine's first otherwise.
+    #[wasm_bindgen(js_name = setProfile)]
+    pub fn set_profile(&mut self, profile: &str) {
+        self.profile = Some(profile.to_owned());
+    }
+
+    /// The palette interpretation, by name; the machine's default otherwise.
+    #[wasm_bindgen(js_name = setPalette)]
+    pub fn set_palette(&mut self, palette: &str) {
+        self.palette = Some(palette.to_owned());
+    }
+
+    /// The palette index of the sprite's paper; black (0) otherwise.
+    #[wasm_bindgen(js_name = setPaper)]
+    pub fn set_paper(&mut self, index: u8) {
+        self.paper = Some(index);
+    }
+
+    /// The mask as RGBA, the art's size.
+    #[wasm_bindgen(js_name = setMask)]
+    pub fn set_mask(&mut self, rgba: Vec<u8>, width: u32, height: u32) {
+        self.mask = Some((rgba, width, height));
+    }
+
+    /// The width and height of one frame of a sheet; the whole image
+    /// otherwise.
+    #[wasm_bindgen(js_name = setFrame)]
+    pub fn set_frame(&mut self, width: u32, height: u32) {
+        self.frame = Some((width, height));
+    }
+}
+
+/// Encodes RGBA sprite art for `machine` and returns JSON: `findings`, an
+/// array the same as `lintImage` returns, and when it's empty,
+/// `frame_width`, `frame_height` and `frames`, each frame with `bitmap`,
+/// `mask` (`null` without one) and `attributes` as arrays of bytes.
+///
+/// # Errors
+///
+/// An unknown machine, profile, palette or paper; a profile the encoder
+/// doesn't support yet; frames that don't fit the sheet; a buffer that isn't
+/// `width × height × 4` bytes; or an empty image.
+#[wasm_bindgen(js_name = encodeSprite)]
+pub fn encode_sprite_js(
+    machine: &str,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: &SpriteOptions,
+) -> Result<String, JsError> {
+    encode_json(machine, rgba, width, height, options).map_err(|e| JsError::new(&e.to_string()))
+}
+
+fn encode_json(
+    machine: &str,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: &SpriteOptions,
+) -> Result<String, EncodeError> {
+    let mask = options.mask.as_ref().map(|(rgba, width, height)| Pixels {
+        width: *width,
+        height: *height,
+        rgba,
+    });
+    let encode_options = EncodeOptions {
+        profile: options.profile.as_deref(),
+        palette: options.palette.as_deref(),
+        paper: options.paper,
+        mask,
+        frame: options.frame,
+    };
+    let image = Pixels {
+        width,
+        height,
+        rgba,
+    };
+    let bytes = |b: &[u8]| {
+        let list: Vec<String> = b.iter().map(u8::to_string).collect();
+        format!("[{}]", list.join(","))
+    };
+    match encode_sprite(machine, image, &encode_options) {
+        Ok(sprite) => {
+            let frames: Vec<String> = sprite
+                .frames
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{{\"bitmap\":{},\"mask\":{},\"attributes\":{}}}",
+                        bytes(&f.bitmap),
+                        f.mask.as_deref().map_or_else(|| "null".to_owned(), bytes),
+                        bytes(&f.attributes)
+                    )
+                })
+                .collect();
+            Ok(format!(
+                "{{\"findings\":[],\"frame_width\":{},\"frame_height\":{},\"frames\":[{}]}}",
+                sprite.frame_width,
+                sprite.frame_height,
+                frames.join(",")
+            ))
+        }
+        Err(EncodeError::Findings(findings)) => {
+            let objects: Vec<String> = findings
+                .iter()
+                .map(|f| format!("{{{}}}", f.json_fields()))
+                .collect();
+            Ok(format!("{{\"findings\":[{}]}}", objects.join(",")))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Describes `machine`'s sprite profile as JSON, for an editor: the profile's
+/// axes, the screen mode's cell grid and pixel shape, the palette with its
+/// colour numbers, and the colours a mask uses.
+///
+/// # Errors
+///
+/// An unknown machine or profile, a machine with no sprite profile, or one
+/// whose rules the lint doesn't support yet.
+#[wasm_bindgen(js_name = spriteProfile)]
+pub fn sprite_profile_js(machine: &str, profile: Option<String>) -> Result<String, JsError> {
+    profile_json(machine, profile.as_deref()).map_err(|e| JsError::new(&e))
+}
+
+fn profile_json(machine: &str, name: Option<&str>) -> Result<String, String> {
+    let profile = sprite_profile(machine, name).map_err(|e| e.to_string())?;
+    let spec = mediaspec198x::machine(machine).ok_or("unknown machine")?;
+    let mode = spec
+        .mode(profile.mode)
+        .ok_or_else(|| format!("unknown mode `{}`", profile.mode))?;
+    let unsupported = || {
+        format!(
+            "{} sprite `{}` isn't supported yet",
+            spec.name, profile.name
+        )
+    };
+    let rules = mask_rules(mode.constraint).ok_or_else(unsupported)?;
+    let palette = spec.default_palette().ok_or_else(unsupported)?;
+    let names = axis_names(profile).ok_or_else(unsupported)?;
+    let indices = |list: &[u8]| {
+        let list: Vec<String> = list.iter().map(u8::to_string).collect();
+        format!("[{}]", list.join(","))
+    };
+    let optional = |n: Option<u16>| n.map_or_else(|| "null".to_owned(), |n| n.to_string());
+    let cell = mode.cell.map_or_else(
+        || "null".to_owned(),
+        |c| format!("{{\"width\":{},\"height\":{}}}", c.width, c.height),
+    );
+    let colours: Vec<String> = palette
+        .colours
+        .iter()
+        .map(|c| format!("\"#{:02x}{:02x}{:02x}\"", c.r, c.g, c.b))
+        .collect();
+    let fixed = matches!(spec.palette, PaletteModel::Fixed(_));
+    Ok(format!(
+        "{{\"machine\":\"{}\",\"name\":\"{}\",\"mode\":\"{}\",\
+         \"width_step\":{},\"height_step\":{},\"max_width\":{},\"max_height\":{},\
+         \"pixels\":{},\"colour\":\"{}\",\"show_through\":\"{}\",\"layout\":\"{}\",\
+         \"cell\":{cell},\"pixel_aspect\":[{},{}],\
+         \"palette\":{{\"name\":\"{}\",\"fixed\":{fixed},\"colours\":[{}]}},\
+         \"see_through\":{},\"mask\":{{\"covers\":{},\"shows\":{}}}}}",
+        spec.id,
+        profile.name,
+        profile.mode,
+        profile.width_step,
+        profile.height_step,
+        optional(profile.max_width),
+        optional(profile.max_height),
+        names.pixels,
+        names.colour,
+        names.show_through,
+        names.layout,
+        mode.pixel_aspect.horizontal,
+        mode.pixel_aspect.vertical,
+        palette.name,
+        colours.join(","),
+        rules.see_through,
+        indices(rules.covers),
+        indices(rules.shows),
+    ))
+}
+
+/// A profile's axes as the JSON names `spriteProfile` gives them.
+struct AxisNames {
+    pixels: String,
+    colour: &'static str,
+    show_through: &'static str,
+    layout: &'static str,
+}
+
+/// The JSON names of a profile's axes, or `None` if one is new to this
+/// build, so the page never meets a value it doesn't know.
+fn axis_names(profile: &SpriteProfile) -> Option<AxisNames> {
+    let pixels = match profile.pixels {
+        PixelEncoding::Packed { bits_per_pixel } => {
+            format!("{{\"encoding\":\"packed\",\"bits_per_pixel\":{bits_per_pixel}}}")
+        }
+        _ => return None,
+    };
+    let colour = match profile.colour {
+        SpriteColour::ScreenCells => "screen-cells",
+        _ => return None,
+    };
+    let show_through = match profile.show_through {
+        ShowThrough::Mask => "mask",
+        _ => return None,
+    };
+    let layout = match profile.layout {
+        SpriteLayout::SeparateBlocks => "separate-blocks",
+        _ => return None,
+    };
+    Some(AxisNames {
+        pixels,
+        colour,
+        show_through,
+        layout,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +432,76 @@ mod tests {
         assert!(lint_json(ZX, &black(8, 8), 8, 9, &options).is_err());
         options.set_palette("nope");
         assert!(lint_json(ZX, &black(8, 8), 8, 8, &options).is_err());
+    }
+
+    /// An 8 × 8 red arrow on black, as RGBA.
+    fn arrow() -> Vec<u8> {
+        let rows = [
+            0b0001_0000u8,
+            0b0001_1000,
+            0b0001_1100,
+            0b1111_1111,
+            0b1111_1111,
+            0b0001_1100,
+            0b0001_1000,
+            0b0001_0000,
+        ];
+        let mut rgba = Vec::new();
+        for row in rows {
+            for bit in 0..8 {
+                let ink = row & (0x80 >> bit) != 0;
+                rgba.extend(if ink {
+                    [194, 0, 0, 255]
+                } else {
+                    [0, 0, 0, 255]
+                });
+            }
+        }
+        rgba
+    }
+
+    #[test]
+    fn encoded_bytes_match_the_shared_encoder() {
+        let json = encode_json(ZX, &arrow(), 8, 8, &SpriteOptions::new()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"findings":[],"frame_width":8,"frame_height":8,"frames":[{"bitmap":[16,24,28,255,255,28,24,16],"mask":null,"attributes":[2]}]}"#
+        );
+    }
+
+    #[test]
+    fn refused_art_returns_its_findings() {
+        let mut art = arrow();
+        art[0..4].copy_from_slice(&[194, 194, 0, 255]); // a yellow pixel
+        let json = encode_json(ZX, &art, 8, 8, &SpriteOptions::new()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"findings":[{"rule":"cell-colours","cell":{"column":0,"row":0},"colours":[0,2,6]}]}"#
+        );
+    }
+
+    #[test]
+    fn frames_that_do_not_fit_are_an_error() {
+        let mut options = SpriteOptions::new();
+        options.set_frame(8, 4);
+        assert!(encode_json(ZX, &arrow(), 8, 8, &options).is_err());
+    }
+
+    #[test]
+    fn the_profile_gives_an_editor_its_limits() {
+        let json = profile_json(ZX, None).unwrap();
+        for part in [
+            r#""name":"software-masked""#,
+            r#""width_step":8,"height_step":1"#,
+            r#""pixels":{"encoding":"packed","bits_per_pixel":1}"#,
+            r#""colour":"screen-cells","show_through":"mask","layout":"separate-blocks""#,
+            r#""cell":{"width":8,"height":8},"pixel_aspect":[1,1]"#,
+            r##""colours":["#000000","#0000c2""##,
+            r#""see_through":false,"mask":{"covers":[0],"shows":[7,15]}"#,
+        ] {
+            assert!(json.contains(part), "{part} missing from {json}");
+        }
+        assert!(profile_json(ZX, Some("hardware")).is_err());
+        assert!(profile_json("commodore-c64", None).is_err());
     }
 }

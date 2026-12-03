@@ -1,7 +1,10 @@
 // Runs the built @build198x/web (crates/build198x-web/pkg) over the shared
 // image-lint fixtures and checks every case breaks exactly the rules
 // cases.json lists, the same check `build198x image lint` passes in
-// crates/build198x/tests/image_lint_cli.rs. Run scripts/build-npm.sh first.
+// crates/build198x/tests/image_lint_cli.rs. It then encodes the jar sprite
+// and checks the bytes equal the goldens `build198x image sprite` is held to
+// in crates/build198x/tests/image_sprite_cli.rs. Run scripts/build-npm.sh
+// first.
 //
 //   node crates/build198x-web/scripts/test-npm.mjs
 import { readFileSync } from 'node:fs';
@@ -12,8 +15,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, '..', 'pkg');
 const fixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image-lint', 'sinclair-zx-spectrum');
+const goldens = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'golden', 'image-sprite', 'sinclair-zx-spectrum');
 
-const { default: init, lintImage, LintOptions } = await import(join(pkg, 'build198x_web.js'));
+const { default: init, lintImage, LintOptions, encodeSprite, spriteProfile, SpriteOptions } = await import(
+  join(pkg, 'build198x_web.js')
+);
 await init({ module_or_path: readFileSync(join(pkg, 'build198x_web_bg.wasm')) });
 
 /** Decodes an 8-bit RGBA, non-interlaced PNG: what the fixtures are. */
@@ -91,6 +97,36 @@ try {
 if (!threw) {
   failures++;
   console.log('FAIL a short buffer did not throw');
+}
+
+// The sprite encoder writes the bytes the CLI writes.
+const check = (ok, what) => {
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+};
+const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readFileSync(join(goldens, file))]);
+{
+  const art = decodePng(join(fixtures, 'reference.png'));
+  const mask = decodePng(join(fixtures, 'reference-mask.png'));
+  const options = new SpriteOptions();
+  options.setMask(mask.rgba, mask.width, mask.height);
+  const sprite = JSON.parse(encodeSprite(machine, art.rgba, art.width, art.height, options));
+  options.free();
+  const [frame] = sprite.frames ?? [];
+  check(sprite.findings.length === 0 && sprite.frames.length === 1, 'reference.png encodes as one frame');
+  check(frame && same(frame.bitmap, 'reference.bin'), 'bitmap matches reference.bin');
+  check(frame && same(frame.mask, 'reference.mask.bin'), 'mask matches reference.mask.bin');
+  check(frame && same(frame.attributes, 'reference.attr.bin'), 'attributes match reference.attr.bin');
+
+  const clash = decodePng(join(fixtures, 'wrong-clash.png'));
+  const refused = JSON.parse(encodeSprite(machine, clash.rgba, clash.width, clash.height, new SpriteOptions()));
+  check(!refused.frames && refused.findings.some((f) => f.rule === 'cell-colours'), 'wrong-clash.png is refused with cell-colours');
+
+  const profile = JSON.parse(spriteProfile(machine));
+  check(
+    profile.name === 'software-masked' && profile.palette.colours.length === 16 && profile.see_through === false,
+    'spriteProfile describes the software masked sprite'
+  );
 }
 
 if (cases.length === 0) {

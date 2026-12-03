@@ -67,6 +67,7 @@ name = "build198x-web"
 version = "0.4.2"
 dependencies = [
  "build198x-image-lint",
+ "mediaspec198x",
  "wasm-bindgen",
 ]
 

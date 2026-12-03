@@ -23,7 +23,7 @@ use mediaspec198x::{ConstraintRule, Rgb};
 
 mod sprite;
 
-pub use sprite::{EncodeError, Frame, Sprite, SpriteOptions, encode_sprite};
+pub use sprite::{EncodeError, Frame, Sprite, SpriteOptions, encode_sprite, sprite_profile};
 
 /// An image as RGBA bytes, four per pixel, row by row.
 #[derive(Clone, Copy, Debug)]
@@ -239,6 +239,39 @@ pub fn spectrum_cell_fits(distinct: &[u8]) -> bool {
     distinct.len() <= 2 && (normal || bright)
 }
 
+/// What a mode's rule allows beyond its cells, as an editor needs to know
+/// it: whether pixels may be see-through, and which palette colours a mask
+/// draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaskRules {
+    /// Whether a pixel may be see-through. The Spectrum's may not.
+    pub see_through: bool,
+    /// Palette indices a mask may use where the sprite covers the
+    /// background.
+    pub covers: &'static [u8],
+    /// Palette indices a mask may use where the background shows through.
+    pub shows: &'static [u8],
+}
+
+/// The mask rules for a mode's constraint rule, or `None` for a rule this
+/// lint doesn't support yet.
+#[must_use]
+pub fn mask_rules(constraint: ConstraintRule) -> Option<MaskRules> {
+    rule(constraint).map(|r| MaskRules {
+        see_through: r.see_through,
+        covers: r.mask_covers,
+        shows: r.mask_shows,
+    })
+}
+
+/// The rule this lint applies for a mode's constraint rule.
+fn rule(constraint: ConstraintRule) -> Option<Rule> {
+    match constraint {
+        ConstraintRule::SpectrumAttr => Some(SPECTRUM),
+        _ => None,
+    }
+}
+
 /// What a mode's rule says about a cell.
 struct Rule {
     fits: fn(&[u8]) -> bool,
@@ -296,10 +329,7 @@ pub fn lint(
     }
     .colours;
     let unsupported = || Error::Unsupported(format!("{} in {} mode", spec.name, mode.name));
-    let rule = match mode.constraint {
-        ConstraintRule::SpectrumAttr => SPECTRUM,
-        _ => return Err(unsupported()),
-    };
+    let rule = rule(mode.constraint).ok_or_else(unsupported)?;
     let grid = mode.cell.ok_or_else(unsupported)?;
     let (cell_width, cell_height) = (u32::from(grid.width), u32::from(grid.height));
     let paper_index = options.paper.unwrap_or(0);
