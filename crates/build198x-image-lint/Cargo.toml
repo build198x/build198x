@@ -1,0 +1,19 @@
+# build198x-image-lint — reports where an image breaks what a machine can
+# show. Shared by `build198x image lint`, the converter's pre-pass and the
+# browser build (@build198x/web), so all three apply one rule. It depends
+# only on mediaspec198x: the browser build must not pull in the converter's
+# image decoders. Plan: docs/plans/2026-12-03-image-lint.md.
+[package]
+name = "build198x-image-lint"
+description = "Lint an image against what a retro machine's display can show."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+mediaspec198x = { path = "../mediaspec198x", version = "0.1.0" }
+
+[lints]
+workspace = true

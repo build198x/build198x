@@ -33,6 +33,7 @@ dependencies = [
 name = "build198x"
 version = "0.4.0"
 dependencies = [
+ "build198x-image-lint",
  "format198x-amstrad-cpc-dsk",
  "format198x-commodore-amiga-adf",
  "format198x-commodore-amiga-ilbm",
@@ -52,6 +53,13 @@ version = "0.4.0"
 dependencies = [
  "format198x-commodore-amiga-adf",
  "sha2",
+]
+
+[[package]]
+name = "build198x-image-lint"
+version = "0.4.0"
+dependencies = [
+ "mediaspec198x",
 ]
 
 [[package]]
