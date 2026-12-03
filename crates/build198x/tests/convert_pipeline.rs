@@ -86,6 +86,26 @@ fn mixing_aware_search_dithers_an_out_of_gamut_cell() {
 }
 
 #[test]
+fn an_on_palette_image_with_a_clashing_cell_is_not_already_constrained() {
+    let pal = palette_of("sinclair-zx-spectrum");
+    // Every colour is exactly on the palette, but the first cell breaks the
+    // attribute rule: three colours, then a normal ink with a BRIGHT paper.
+    for clash in [[2u8, 4, 6], [2, 14, 14]] {
+        let img = image_of_indices(pal, 256, 192, |x, y| {
+            if x < 8 && y < 8 {
+                clash[(x % 3) as usize]
+            } else {
+                0
+            }
+        });
+        let mut opts = Options::new("sinclair-zx-spectrum", "standard");
+        opts.strength = 0;
+        let conv = convert(&img, &opts).expect("conversion succeeds");
+        assert!(!conv.report.already_constrained, "cell {clash:?} clashes");
+    }
+}
+
+#[test]
 fn pathological_cell_degrades_deterministically_and_is_flagged() {
     // First cell: eight distinct saturated colours, one per row — more
     // than any Spectrum attribute cell can hold.
