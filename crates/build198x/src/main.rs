@@ -500,38 +500,13 @@ fn image_lint_message(f: &build198x_image_lint::Finding) -> String {
 }
 
 fn image_lint_json(machine: &str, found: &[(&str, build198x_image_lint::Finding)]) -> String {
-    use build198x_image_lint::Finding;
     let findings: Vec<String> = found
         .iter()
         .map(|(path, f)| {
-            let cell = f.cell().map_or_else(
-                || "null".to_owned(),
-                |c| format!("{{\"column\":{},\"row\":{}}}", c.column, c.row),
-            );
-            let detail = match f {
-                Finding::Size { width, height, expected, cell_width, cell_height } => format!(
-                    "\"width\":{width},\"height\":{height},\"expected\":{},\"cell_width\":{cell_width},\"cell_height\":{cell_height}",
-                    expected.map_or_else(|| "null".to_owned(), |(w, h)| format!("[{w},{h}]"))
-                ),
-                Finding::MaskSize { width, height, mask_width, mask_height } => format!(
-                    "\"width\":{width},\"height\":{height},\"mask_width\":{mask_width},\"mask_height\":{mask_height}"
-                ),
-                Finding::OffPalette { colour, pixels, nearest, .. } => format!(
-                    "\"colour\":\"#{:02x}{:02x}{:02x}\",\"pixels\":{pixels},\"nearest\":{nearest}",
-                    colour.r, colour.g, colour.b
-                ),
-                Finding::CellColours { colours, .. } => format!(
-                    "\"colours\":[{}]",
-                    colours.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
-                ),
-                Finding::SeeThrough { pixels, .. }
-                | Finding::MaskColours { pixels, .. }
-                | Finding::MaskGap { pixels, .. } => format!("\"pixels\":{pixels}"),
-            };
             format!(
-                "{{\"path\":\"{}\",\"rule\":\"{}\",\"cell\":{cell},{detail},\"message\":\"{}\"}}",
+                "{{\"path\":\"{}\",{},\"message\":\"{}\"}}",
                 json_escape(path),
-                f.rule(),
+                f.json_fields(),
                 json_escape(&image_lint_message(f))
             )
         })

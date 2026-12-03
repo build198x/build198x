@@ -117,6 +117,58 @@ impl Finding {
         }
     }
 
+    /// The finding as JSON object members, without the braces: `rule`, `cell`
+    /// (`{"column":c,"row":r}` or `null`), then the rule's own data. The CLI's
+    /// `--format json` and @build198x/web both use this, so they agree.
+    #[must_use]
+    pub fn json_fields(&self) -> String {
+        let cell = self.cell().map_or_else(
+            || "null".to_owned(),
+            |c| format!("{{\"column\":{},\"row\":{}}}", c.column, c.row),
+        );
+        let detail = match self {
+            Finding::Size {
+                width,
+                height,
+                expected,
+                cell_width,
+                cell_height,
+            } => format!(
+                "\"width\":{width},\"height\":{height},\"expected\":{},\"cell_width\":{cell_width},\"cell_height\":{cell_height}",
+                expected.map_or_else(|| "null".to_owned(), |(w, h)| format!("[{w},{h}]"))
+            ),
+            Finding::MaskSize {
+                width,
+                height,
+                mask_width,
+                mask_height,
+            } => format!(
+                "\"width\":{width},\"height\":{height},\"mask_width\":{mask_width},\"mask_height\":{mask_height}"
+            ),
+            Finding::OffPalette {
+                colour,
+                pixels,
+                nearest,
+                ..
+            } => format!(
+                "\"colour\":\"#{:02x}{:02x}{:02x}\",\"pixels\":{pixels},\"nearest\":{nearest}",
+                colour.r, colour.g, colour.b
+            ),
+            Finding::CellColours { colours, .. } => format!(
+                "\"colours\":[{}]",
+                colours
+                    .iter()
+                    .map(u8::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Finding::SeeThrough { pixels, .. }
+            | Finding::MaskColours { pixels, .. }
+            | Finding::MaskGap { pixels, .. } => format!("\"pixels\":{pixels}"),
+        };
+        format!("\"rule\":\"{}\",\"cell\":{cell},{detail}", self.rule())
+    }
+
     const fn order(&self) -> u8 {
         match self {
             Finding::Size { .. } => 0,
