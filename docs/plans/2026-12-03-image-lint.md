@@ -1,6 +1,6 @@
 # Lint an image against what a machine can show (#139)
 
-**Status: agreed, building.** Agreed with Steve on 2026-12-03: one shared
+**Status: built; PR 1 (#141) and PR 2 in review, step 8 waiting on Steve.** Agreed with Steve on 2026-12-03: one shared
 lint in Rust, used by a new `build198x image lint` command, by the
 converter, and by a WebAssembly build published to npm as `@build198x/web`.
 He chose "lint" over "check": a Code198x course stage already has a "check",
@@ -93,7 +93,8 @@ rules are added; the API already takes the machine by name.
 
 5. **New crate `crates/build198x-web`** (internal), a `wasm-bindgen` wrapper:
    `lintImage(machine, rgba, width, height, options)` returning the findings
-   as plain objects. `[package.metadata.npm]` holds its own semver, starting
+   as a JSON string, the same objects `image lint --format json` prints
+   without `path` and `message`. A string keeps `js-sys` and `serde` out. `[package.metadata.npm]` holds its own semver, starting
    at 0.1.0.
 6. **`scripts/build-npm.sh` and `.github/workflows/publish-npm.yml`**, as
    Asm198x does it: publish from a release tag only, with npm trusted
