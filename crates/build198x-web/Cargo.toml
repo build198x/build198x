@@ -17,10 +17,10 @@ homepage.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.2" }
+build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.3" }
 # The sprite profile's types, for spriteProfile. Already in the graph through
 # the lint, which depends on nothing else.
-mediaspec198x = { path = "../mediaspec198x", version = "0.1.0" }
+mediaspec198x = { path = "../mediaspec198x", version = "0.1.1" }
 wasm-bindgen = "0.2.130"
 
 [lints]

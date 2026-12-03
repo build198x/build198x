@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3](https://github.com/build198x/build198x/compare/build198x-v0.4.2...build198x-v0.4.3) - 2026-12-03
+
+### Added
+
+- write sprite bytes for an assembler with build198x image sprite
+- encode sprites in the browser with @build198x/web
+- encode lint-clean art as Spectrum sprite bytes
+
 ## [0.4.2](https://github.com/build198x/build198x/compare/build198x-v0.4.1...build198x-v0.4.2) - 2026-12-03
 
 ### Fixed

@@ -12,3 +12,9 @@ they remain in git history under the crate's former directory. `mediaspec198x`
 starts its released history at 0.1.0.
 
 ## [Unreleased]
+
+## [0.1.1](https://github.com/build198x/build198x/compare/mediaspec198x-v0.1.0...mediaspec198x-v0.1.1) - 2026-12-03
+
+### Added
+
+- describe what a Spectrum sprite can be in mediaspec198x
