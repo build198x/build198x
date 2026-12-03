@@ -142,7 +142,7 @@ def main() -> None:
         [
             asm,
             "--dialect",
-            "pasmo",
+            "pasmonext",
             "--cpu",
             "z80",
             "meteor-storm.asm",
@@ -158,7 +158,7 @@ def main() -> None:
             [
                 asm,
                 "--dialect",
-                "pasmo",
+                "pasmonext",
                 "--cpu",
                 "z80",
                 "--tap",
