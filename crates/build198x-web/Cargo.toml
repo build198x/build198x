@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.0" }
+build198x-image-lint = { path = "../build198x-image-lint", version = "0.4.1" }
 wasm-bindgen = "0.2.130"
 
 [lints]
