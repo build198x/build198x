@@ -91,10 +91,17 @@ commit_parsers = [
 # what git_only fixes, and it must sit here rather than on [workspace]:
 # release-plz rejects git_only alongside publish = true, and the two crates below
 # do publish.
+#
+# changelog_include lists the internal crates that ship inside build198x's
+# release. A releasable commit (feat/fix/perf/revert) in either of them cuts a
+# build198x release, and its entry lands in build198x's changelog. Without it a
+# fix confined to the image lint never released: release-plz looked only at
+# build198x's own files.
 [[package]]
 name = "build198x"
 publish = false
 git_only = true
+changelog_include = ["build198x-image-lint", "build198x-web"]
 
 [[package]]
 name = "mediaspec198x"
@@ -139,17 +146,30 @@ git_tag_enable = true
 # converter's pre-pass and @build198x/web. It ships inside those, so it is never
 # published, tagged or given a changelog of its own. It rides the lockstep
 # version, and release-plz moves build198x's requirement on it with each bump.
+#
+# git_only with build198x's tag name gives it a release baseline: the lockstep
+# version means build198x-vX.Y.Z marks this crate's last release too. Without a
+# baseline release-plz counts its whole history as unreleased, and every push
+# to main would open a release PR.
 [[package]]
 name = "build198x-image-lint"
 publish = false
+git_only = true
+git_tag_name = "build198x-v{{ version }}"
 git_tag_enable = false
 changelog_update = false
 
 # build198x-web: the WebAssembly build, released only to npm as
 # @build198x/web, by .github/workflows/publish-npm.yml from a build198x-vX.Y.Z
-# tag, with that tag's version. The build198x tag and changelog cover it.
+# tag, with that tag's version. The build198x tag and changelog cover it, and
+# its baseline is build198x's tag, as for build198x-image-lint. Its Cargo.toml
+# leaves publish to this file, like the other internal crates: release-plz
+# skips a crate whose Cargo.toml says publish = false, so changes here would
+# never cut a release.
 [[package]]
 name = "build198x-web"
 publish = false
+git_only = true
+git_tag_name = "build198x-v{{ version }}"
 git_tag_enable = false
 changelog_update = false
