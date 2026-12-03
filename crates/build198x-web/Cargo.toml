@@ -1,8 +1,8 @@
 # build198x-web — Build198x in the browser, published to npm as
 # @build198x/web (umbrella decisions/browser-bundles-ship-as-npm-packages.md).
 # For now it holds the image lint Code198x's sprite course checks art with.
-# Internal to this workspace: npm is its only release. Plan:
-# docs/plans/2026-12-03-image-lint.md.
+# Internal to this workspace: npm is its only release, and release-plz.toml
+# keeps it off crates.io. Plan: docs/plans/2026-12-03-image-lint.md.
 [package]
 name = "build198x-web"
 description = "Build198x's image lint, compiled to WebAssembly for the browser."
@@ -11,7 +11,6 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
