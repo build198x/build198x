@@ -11,3 +11,6 @@ a.out
 
 # Local producer-lock regression tests.
 __pycache__/
+
+# @build198x/web build output.
+crates/build198x-web/pkg/

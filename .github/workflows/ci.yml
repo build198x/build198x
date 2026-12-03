@@ -23,3 +23,45 @@ jobs:
     with:
       # Anti-regression floor; ratchet up as the suite grows.
       coverage-floor: 50
+
+  # @build198x/web is the same image lint compiled to WebAssembly. Build the
+  # package as publish-npm.yml does, then check it against the fixtures
+  # `build198x image lint` is tested on (crates/build198x/tests/image_lint_cli.rs),
+  # so the browser and the CLI agree on every case.
+  web:
+    name: "@build198x/web"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read the toolchain the repository pins
+        id: toolchain
+        run: |
+          channel=$(awk -F'"' '/^channel/{print $2}' rust-toolchain.toml)
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Build the package
+        run: bash crates/build198x-web/scripts/build-npm.sh
+
+      - name: Lint the shared fixtures with it
+        run: node crates/build198x-web/scripts/test-npm.mjs
