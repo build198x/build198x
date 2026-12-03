@@ -134,3 +134,13 @@ git_release_enable = true
 name = "build198x-adf"
 publish = true
 git_tag_enable = true
+
+# build198x-image-lint: the image lint shared by `build198x image lint`, the
+# converter's pre-pass and @build198x/web. It ships inside those, so it is never
+# published, tagged or given a changelog of its own. It rides the lockstep
+# version, and release-plz moves build198x's requirement on it with each bump.
+[[package]]
+name = "build198x-image-lint"
+publish = false
+git_tag_enable = false
+changelog_update = false

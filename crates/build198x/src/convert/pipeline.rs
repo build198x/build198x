@@ -578,10 +578,9 @@ fn cell_input_already_constrained(
             }
             distinct.sort_unstable();
             match mode.constraint {
+                // The same rule `build198x image lint` applies.
                 ConstraintRule::SpectrumAttr => {
-                    let normal_ok = distinct.iter().all(|&c| c <= 7);
-                    let bright_ok = distinct.iter().all(|&c| c == 0 || (9..=15).contains(&c));
-                    if distinct.len() > 2 || (!normal_ok && !bright_ok) {
+                    if !build198x_image_lint::spectrum_cell_fits(&distinct) {
                         return false;
                     }
                 }
