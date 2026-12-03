@@ -117,6 +117,28 @@ impl std::fmt::Display for EncodeError {
 
 impl std::error::Error for EncodeError {}
 
+/// The machine's sprite profile by name, or its first when `name` is `None`.
+///
+/// # Errors
+///
+/// An unknown machine or profile, or a machine with no sprite profile.
+pub fn sprite_profile(
+    machine: &str,
+    name: Option<&str>,
+) -> Result<&'static SpriteProfile, EncodeError> {
+    let spec =
+        mediaspec198x::machine(machine).ok_or_else(|| Error::UnknownMachine(machine.to_owned()))?;
+    match name {
+        Some(name) => spec
+            .sprite(name)
+            .ok_or_else(|| EncodeError::UnknownProfile(name.to_owned())),
+        None => spec
+            .sprites
+            .first()
+            .ok_or_else(|| EncodeError::NoProfile(spec.name.to_owned())),
+    }
+}
+
 /// Encodes `image` as `machine`'s sprite.
 ///
 /// # Errors
@@ -129,17 +151,9 @@ pub fn encode_sprite(
     image: Pixels<'_>,
     options: &SpriteOptions<'_>,
 ) -> Result<Sprite, EncodeError> {
+    let profile = sprite_profile(machine, options.profile)?;
     let spec =
         mediaspec198x::machine(machine).ok_or_else(|| Error::UnknownMachine(machine.to_owned()))?;
-    let profile = match options.profile {
-        Some(name) => spec
-            .sprite(name)
-            .ok_or_else(|| EncodeError::UnknownProfile(name.to_owned()))?,
-        None => spec
-            .sprites
-            .first()
-            .ok_or_else(|| EncodeError::NoProfile(spec.name.to_owned()))?,
-    };
     let mode = spec
         .mode(profile.mode)
         .ok_or_else(|| Error::UnknownMode(profile.mode.to_owned()))?;
