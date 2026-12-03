@@ -23,8 +23,8 @@ wasm-bindgen = "0.2.130"
 [lints]
 workspace = true
 
-# The npm package's own version, read by scripts/build-npm.sh. It moves only
-# when the package's contents change, independently of the workspace version.
+# The npm package's name, read by scripts/build-npm.sh. Its version is this
+# crate's, the workspace release version, so every build198x release
+# republishes it and the browser lint can't fall behind the CLI's.
 [package.metadata.npm]
 name = "@build198x/web"
-version = "0.1.0"

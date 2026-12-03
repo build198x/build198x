@@ -4,10 +4,11 @@ name: Publish to npm
 # ever comes from a tagged release (umbrella
 # decisions/browser-bundles-ship-as-npm-packages.md). It authenticates with npm
 # trusted publishing (OIDC) and publishes with provenance; there is no token.
-# A release that didn't bump [package.metadata.npm] version in
-# crates/build198x-web/Cargo.toml finds that version already published and
-# stops there. The package's first version is published by hand, once, and
-# its trusted-publisher entry names this workflow.
+# The package takes the release's version: build198x-v0.4.2 publishes
+# @build198x/web 0.4.2, so the browser lint never lags the CLI's. A rerun
+# finds that version already published and stops there. The package's first
+# version was published by hand, once, and its trusted-publisher entry names
+# this workflow.
 
 on:
   workflow_run:
@@ -98,9 +99,17 @@ jobs:
         run: npm install -g npm@11
 
       - name: Check the package before publishing it
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
+          set -euo pipefail
           bash crates/build198x-web/scripts/build-npm.sh
           node crates/build198x-web/scripts/test-npm.mjs
+          version=$(node -p "require('./crates/build198x-web/pkg/package.json').version")
+          if [ "$version" != "${TAG#build198x-v}" ]; then
+            echo "::error::$TAG would publish @build198x/web $version; the versions must match."
+            exit 1
+          fi
 
       - name: Publish
         run: bash crates/build198x-web/scripts/build-npm.sh --publish
