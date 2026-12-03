@@ -16,7 +16,7 @@ build198x tape   --machine <id> --code <bin> --load-address <n> -o <out.tap>  # 
 
 ## The tools
 
-**`image`** — converts modern images to native screen formats: Spectrum `.scr`, C64 Koala and Art Studio, Amiga IFF/ILBM. Spec-driven (the [`mediaspec198x`](crates/mediaspec198x) capability layer describes each machine's constraints; the pipeline searches within them), deterministic byte-for-byte across platforms for PNG input, and emitting a machine-readable JSON report. First consumer: Code198x curriculum art.
+**`image`** — converts modern images to native screen formats: Spectrum `.scr`, C64 Koala and Art Studio, Amiga IFF/ILBM. Spec-driven (the [`mediaspec198x`](crates/mediaspec198x) capability layer describes each machine's constraints; the pipeline searches within them), deterministic byte-for-byte across platforms for PNG input, and emitting a machine-readable JSON report. First consumer: Code198x curriculum art. `image lint` reports where an image breaks what the machine can show, without changing it: whole cells, colours per cell, see-through pixels (the Spectrum has none) and a sprite's mask. It shares its rules with the converter, and a browser build (`@build198x/web`, to come) will give Code198x's sprite course the same lint. Spectrum only for now.
 
 **`beeper`** — turns a textual phrase notation (notes, durations, rests) into two renderings of one timing model: a square-wave WAV for fast audition by ear, and the phrase as ZX Spectrum assembly in the table-free `beep`/`rest` idiom the Code198x curriculum teaches. Calibrated by regenerating Gloaming's hand-authored phrase constants exactly. First consumer: Gloaming's audio pass. The tool emits phrases, never the playback routines — those stay hand-written curriculum content.
 
@@ -187,7 +187,7 @@ code for the same kind of failure, so a script can act on the code alone.
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | A check ran and said no: `verify` found damage, or `basic lint` found listings unlike what LIST shows. |
+| 1 | A check ran and said no: `verify` found damage, `basic lint` found listings unlike what LIST shows, or `image lint` found an image the machine can't show. |
 | 2 | Usage or argument error. |
 | 3 | An input is missing, unreadable or in the wrong format (including a corrupt disk, or BASIC that won't build). |
 | 4 | The input is valid, but the output can't be built from it: the disk is full, the CODE runs past RAM, the path isn't on the disk. |
