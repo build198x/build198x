@@ -59,6 +59,22 @@
 //!   `cells_over_threshold`) appears only once conversion ran — absent
 //!   when the entry failed before the pipeline stage (no-clobber check,
 //!   read, or decode).
+//!
+//! For the Amiga formats `options` also carries `size`
+//! (`"screen"`/`"native"`), and for `--format planar` `layout`
+//! (`"planes"`/`"interleaved"`). Spectrum and C64 reports carry neither.
+//!
+//! # Amiga raw planes
+//!
+//! `--format planar` writes two memory images for `INCBIN`: the output
+//! path holds the bitplanes, and `<stem>.pal.bin` beside it holds one
+//! big-endian `$0RGB` word per colour register from COLOR00, padded with
+//! `$0000` to `2^planes` entries. Each plane row is word-aligned, MSB =
+//! leftmost pixel. The palette is sorted by red, green, blue, so black
+//! is colour 0 whenever the art uses it. `--layout planes` stores each
+//! whole plane in turn;
+//! `--layout interleaved` stores one row of every plane in turn. See
+//! `decisions/demand-gate-amiga-planar.md`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -67,7 +83,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use build198x::convert::colour::Metric;
 use build198x::convert::dither::DitherMode;
 use build198x::convert::normalise;
-use build198x::convert::pipeline::{Conversion, Options, convert};
+use build198x::convert::pipeline::{Conversion, Options, Size, convert};
 use build198x::format::{art_studio, ilbm, koala, scr};
 use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
@@ -150,6 +166,9 @@ enum Format {
     ArtStudio,
     /// Amiga IFF/ILBM (`commodore-amiga-ocs`, mode from `--mode`).
     Ilbm,
+    /// Amiga raw bitplanes plus a palette file (`commodore-amiga-ocs`,
+    /// mode from `--mode`).
+    Planar,
 }
 
 impl Format {
@@ -159,6 +178,7 @@ impl Format {
             "koala" => Some(Self::Koala),
             "art-studio" => Some(Self::ArtStudio),
             "ilbm" => Some(Self::Ilbm),
+            "planar" => Some(Self::Planar),
             _ => None,
         }
     }
@@ -169,6 +189,7 @@ impl Format {
             Self::Koala => "koala",
             Self::ArtStudio => "art-studio",
             Self::Ilbm => "ilbm",
+            Self::Planar => "planar",
         }
     }
 
@@ -177,18 +198,18 @@ impl Format {
         match self {
             Self::Scr => "sinclair-zx-spectrum",
             Self::Koala | Self::ArtStudio => "commodore-c64",
-            Self::Ilbm => "commodore-amiga-ocs",
+            Self::Ilbm | Self::Planar => "commodore-amiga-ocs",
         }
     }
 
-    /// The screen mode this format implies (`None` for ILBM, which takes
-    /// `--mode`).
+    /// The screen mode this format implies (`None` for the Amiga formats,
+    /// which take `--mode`).
     fn implied_mode(self) -> Option<&'static str> {
         match self {
             Self::Scr => Some("standard"),
             Self::Koala => Some("multicolour-bitmap"),
             Self::ArtStudio => Some("hires-bitmap"),
-            Self::Ilbm => None,
+            Self::Ilbm | Self::Planar => None,
         }
     }
 
@@ -199,7 +220,34 @@ impl Format {
             Self::Koala => "koa",
             Self::ArtStudio => "art",
             Self::Ilbm => "iff",
+            Self::Planar => "bin",
         }
+    }
+}
+
+/// How `--format planar` orders the bitplanes in its output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// Each whole plane in turn: plane 0, then plane 1, ...
+    Planes,
+    /// One row of every plane in turn: row 0 of plane 0, row 0 of plane 1, ...
+    Interleaved,
+}
+
+impl Layout {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Planes => "planes",
+            Self::Interleaved => "interleaved",
+        }
+    }
+}
+
+/// The CLI token for a size choice (the report's `options.size` echoes it).
+fn size_token(size: Size) -> &'static str {
+    match size {
+        Size::Screen => "screen",
+        Size::Native => "native",
     }
 }
 
@@ -218,6 +266,10 @@ struct ImageArgs {
     strength: u8,
     matte: [u8; 3],
     exhaustive_background: bool,
+    /// Fit to the screen or keep the art's own size (Amiga formats only).
+    size: Size,
+    /// Plane order for `--format planar`; `None` for every other format.
+    layout: Option<Layout>,
     output: Option<String>,
     preview: Option<String>,
     force: bool,
@@ -782,6 +834,8 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
     let mut strength_arg: Option<String> = None;
     let mut matte_arg: Option<String> = None;
     let mut exhaustive_background = false;
+    let mut size_arg: Option<String> = None;
+    let mut layout_arg: Option<String> = None;
     let mut output: Option<String> = None;
     let mut preview: Option<String> = None;
     let mut force = false;
@@ -793,6 +847,14 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
             "--machine" => {
                 i += 1;
                 machine = Some(flag_value(args, i, "--machine")?);
+            }
+            "--size" => {
+                i += 1;
+                size_arg = Some(flag_value(args, i, "--size")?);
+            }
+            "--layout" => {
+                i += 1;
+                layout_arg = Some(flag_value(args, i, "--layout")?);
             }
             "--format" => {
                 i += 1;
@@ -854,8 +916,9 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         .ok_or_else(|| format!("unknown machine `{machine}` ({})", machine_ids.join(", ")))?;
 
     let format_token = format_token.ok_or("`--format` is required")?;
-    let format = Format::parse(&format_token)
-        .ok_or_else(|| format!("unknown format `{format_token}` (scr, koala, art-studio, ilbm)"))?;
+    let format = Format::parse(&format_token).ok_or_else(|| {
+        format!("unknown format `{format_token}` (scr, koala, art-studio, ilbm, planar)")
+    })?;
 
     if format.machine_id() != spec.id {
         return Err(format!(
@@ -872,7 +935,7 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         (Some(implied), None) => implied.to_owned(),
         (Some(implied), Some(_)) => {
             return Err(format!(
-                "--mode applies to --format ilbm only (format `{}` implies mode `{implied}`)",
+                "--mode applies to --format ilbm and planar only (format `{}` implies mode `{implied}`)",
                 format.token()
             ));
         }
@@ -960,6 +1023,35 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         Some(s) => parse_matte(&s)?,
     };
 
+    // Native size keeps art its own size, which only a free-palette target
+    // can show: keyed on the resolved mode's constraint rule, like diffusion.
+    let size = match size_arg.as_deref() {
+        None | Some("screen") => Size::Screen,
+        Some("native") => Size::Native,
+        Some(other) => return Err(format!("unknown size `{other}` (screen, native)")),
+    };
+    if size == Size::Native && !matches!(mode_spec.constraint, ConstraintRule::Planar { .. }) {
+        return Err(format!(
+            "--size native needs a free-palette (planar) target; format `{}` writes whole screens",
+            format.token()
+        ));
+    }
+
+    let layout = match (format, layout_arg.as_deref()) {
+        (Format::Planar, None | Some("planes")) => Some(Layout::Planes),
+        (Format::Planar, Some("interleaved")) => Some(Layout::Interleaved),
+        (Format::Planar, Some(other)) => {
+            return Err(format!("unknown layout `{other}` (planes, interleaved)"));
+        }
+        (_, None) => None,
+        (_, Some(_)) => {
+            return Err(format!(
+                "--layout applies to --format planar only (format `{}`)",
+                format.token()
+            ));
+        }
+    };
+
     // Exhaustive background search exists only where a global background
     // does: keyed on the resolved mode's constraint rule.
     if exhaustive_background && mode_spec.constraint != ConstraintRule::C64Multicolour {
@@ -988,6 +1080,8 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         strength,
         matte,
         exhaustive_background,
+        size,
+        layout,
         output,
         preview,
         force,
@@ -1180,8 +1274,12 @@ fn process_file(
     a: &ImageArgs,
 ) -> (FileEntry, Option<ResolvedPalette>) {
     let mut entry = FileEntry::new(input);
+    let palette_out = (a.format == Format::Planar).then(|| palette_path(native_out));
 
-    for target in std::iter::once(native_out).chain(preview_out) {
+    for target in std::iter::once(native_out)
+        .chain(palette_out.as_deref())
+        .chain(preview_out)
+    {
         if aliases_input(target, &a.inputs) {
             entry.error = Some((
                 "io",
@@ -1197,6 +1295,7 @@ fn process_file(
     // No-clobber check first, before any conversion work.
     if !a.force {
         let mut targets: Vec<&Path> = vec![native_out];
+        targets.extend(palette_out.as_deref());
         if let Some(p) = preview_out {
             targets.push(p);
         }
@@ -1279,6 +1378,7 @@ fn process_file(
         strength: a.strength,
         matte: a.matte,
         exhaustive_background: a.exhaustive_background,
+        size: a.size,
     };
     let conv = match convert(&img, &opts) {
         Ok(c) => c,
@@ -1295,7 +1395,11 @@ fn process_file(
     entry.quality = Some((conv.report.mean_error, conv.report.cells_over_threshold));
     let palette = Some((conv.interpretation.clone(), conv.palette.clone()));
 
-    let native_bytes = match encode_native(&conv, a.format) {
+    let encoded = match a.layout {
+        Some(layout) => encode_planar(&conv, layout).map(|(planes, pal)| (planes, Some(pal))),
+        None => encode_native(&conv, a.format).map(|bytes| (bytes, None)),
+    };
+    let (native_bytes, palette_bytes) = match encoded {
         Ok(b) => b,
         Err(msg) => {
             entry.error = Some(("convert", msg));
@@ -1307,6 +1411,16 @@ fn process_file(
         return (entry, palette);
     }
     entry.outputs.push(native_out.display().to_string());
+
+    if let (Some(path), Some(bytes)) = (palette_out.as_deref(), palette_bytes) {
+        // As with the preview: the planes stay in `outputs`, the entry
+        // carries the IO error, and the run exits 5/6.
+        if let Err(msg) = write_atomic(path, &bytes) {
+            entry.error = Some(("io", msg));
+            return (entry, palette);
+        }
+        entry.outputs.push(path.display().to_string());
+    }
 
     if let Some(preview_path) = preview_out {
         let png = match render_preview_png(&conv) {
@@ -1346,7 +1460,63 @@ fn encode_native(conv: &Conversion, format: Format) -> Result<Vec<u8>, String> {
             ilbm::Compression::ByteRun1,
         )
         .map_err(|e| e.to_string()),
+        Format::Planar => encode_planar(conv, Layout::Planes).map(|(planes, _)| planes),
     }
+}
+
+/// Encode an Amiga conversion as raw bitplanes in `layout` order, plus its
+/// palette as big-endian `$0RGB` words padded to `2^planes` entries.
+///
+/// The planes come from the ILBM codec itself, encoded uncompressed and
+/// read back with `decode_planar`, so the bit layout has one
+/// implementation (`decisions/demand-gate-amiga-planar.md`).
+fn encode_planar(conv: &Conversion, layout: Layout) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let image = conv.to_ilbm().map_err(|e| e.to_string())?;
+    let iff = ilbm::encode(&image, ilbm::Compression::None).map_err(|e| e.to_string())?;
+    let planar = ilbm::decode_planar(&iff).map_err(|e| e.to_string())?;
+
+    let n_planes = planar.n_planes();
+    let planes: Vec<&[u8]> = (0..n_planes).filter_map(|p| planar.plane(p)).collect();
+    if planes.len() != usize::from(n_planes) {
+        return Err("internal error: decoded ILBM is missing a plane".to_owned());
+    }
+    let mut bytes = Vec::with_capacity(planar.plane_len() * planes.len());
+    match layout {
+        Layout::Planes => planes
+            .iter()
+            .for_each(|plane| bytes.extend_from_slice(plane)),
+        Layout::Interleaved => {
+            let row = planar.row_bytes();
+            for y in 0..usize::from(planar.height()) {
+                for plane in &planes {
+                    bytes.extend_from_slice(&plane[y * row..(y + 1) * row]);
+                }
+            }
+        }
+    }
+
+    // The quantiser puts every gun on the 4-bit grid as `level * 17`, so
+    // `>> 4` recovers the level exactly.
+    let registers = 1usize << n_planes;
+    let mut palette = Vec::with_capacity(registers * 2);
+    for i in 0..registers {
+        let word = planar.palette().get(i).map_or(0u16, |&[r, g, b]| {
+            (u16::from(r >> 4) << 8) | (u16::from(g >> 4) << 4) | u16::from(b >> 4)
+        });
+        palette.extend_from_slice(&word.to_be_bytes());
+    }
+    Ok((bytes, palette))
+}
+
+/// Where `--format planar` writes its palette: `<stem>.pal.bin` beside the
+/// planes (`font.bin` → `font.pal.bin`).
+fn palette_path(native_out: &Path) -> PathBuf {
+    let stem = native_out
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "out".to_owned());
+    native_out.with_file_name(format!("{stem}.pal.bin"))
 }
 
 /// Render the converted result through its resolved palette to PNG bytes —
@@ -1590,10 +1760,20 @@ fn render_report(a: &ImageArgs, palette: &PaletteSection, entries: &[FileEntry])
         })
     ));
     s.push_str(&format!("    \"force\": {},\n", a.force));
-    s.push_str(&format!(
-        "    \"exhaustive_background\": {}\n",
+    // `size` and `layout` appear only where the flags apply, so Spectrum
+    // and C64 reports keep their shape.
+    let mut tail: Vec<String> = vec![format!(
+        "    \"exhaustive_background\": {}",
         a.exhaustive_background
-    ));
+    )];
+    if matches!(a.format, Format::Ilbm | Format::Planar) {
+        tail.push(format!("    \"size\": \"{}\"", size_token(a.size)));
+    }
+    if let Some(layout) = a.layout {
+        tail.push(format!("    \"layout\": \"{}\"", layout.token()));
+    }
+    s.push_str(&tail.join(",\n"));
+    s.push('\n');
     s.push_str("  },\n");
 
     s.push_str("  \"files\": [\n");
@@ -1884,18 +2064,23 @@ fn image_usage() -> &'static str {
      \x20 commodore-c64          art-studio   (mode: hires-bitmap)\n\
      \x20 commodore-amiga-ocs    ilbm         (--mode lores-pal|lores-ntsc|hires-pal|hires-ntsc,\n\
      \x20                                      default lores-pal)\n\
+     \x20 commodore-amiga-ocs    planar       (raw bitplanes + <stem>.pal.bin; --mode as ilbm)\n\
      \n\
      options:\n\
      \x20 --machine <id>             target machine (required)\n\
-     \x20 --format <f>               scr | koala | art-studio | ilbm (required)\n\
-     \x20 --mode <m>                 ilbm only: Amiga screen mode (default lores-pal)\n\
+     \x20 --format <f>               scr | koala | art-studio | ilbm | planar (required)\n\
+     \x20 --mode <m>                 ilbm/planar only: Amiga screen mode (default lores-pal)\n\
+     \x20 --size <s>                 ilbm/planar only: screen (fit to the screen, default)\n\
+     \x20                            or native (keep the art's own size, no resampling)\n\
+     \x20 --layout <l>               planar only: planes (each whole plane in turn, default)\n\
+     \x20                            or interleaved (one row of every plane in turn)\n\
      \x20 --palette <name>           palette interpretation (fixed-palette machines only;\n\
      \x20                            default: the spec's pinned default, emu198x-v1)\n\
      \x20 --metric <m>               oklab | weighted-rgb | yuv (default oklab)\n\
      \x20 --dither <d>               ordered4 | ordered8 | fs | atkinson | none\n\
      \x20                            (default per target: ordered8 for the cell-constrained\n\
-     \x20                            formats scr/koala/art-studio, fs for ilbm;\n\
-     \x20                            fs/atkinson are ilbm-only)\n\
+     \x20                            formats scr/koala/art-studio, fs for ilbm/planar;\n\
+     \x20                            fs/atkinson are ilbm/planar only)\n\
      \x20 --dither-strength <0..64>  dither strength (default 32; 0 disables dithering\n\
      \x20                            and reports as `none`)\n\
      \x20 --matte <rrggbb>           matte under alpha + letterbox colour (default 000000)\n\

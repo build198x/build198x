@@ -49,7 +49,26 @@ pub struct Options {
     /// background instead of the histogram heuristic (16× the search
     /// cost).
     pub exhaustive_background: bool,
+    /// Fit the art to the mode's screen (the default) or keep its own size.
+    pub size: Size,
 }
+
+/// How the converted image's size relates to the screen mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// Fit the art to the mode's paper: PAR-corrected best fit, box
+    /// resample, centred on the matte. The default.
+    Screen,
+    /// Keep the art's own dimensions, pixel for pixel, with no resampling:
+    /// a strip of glyphs, a logo, a playfield wider than the screen.
+    /// Free-palette (planar) modes only, up to [`NATIVE_MAX_DIMENSION`] on
+    /// each axis.
+    Native,
+}
+
+/// The largest native-size axis: the IFF ILBM limit, so that every
+/// native-size conversion can be written as ILBM or as raw planes.
+pub const NATIVE_MAX_DIMENSION: u32 = crate::format::ilbm::MAX_DIMENSION as u32;
 
 impl Options {
     /// Defaults: pinned default palette, OKLab metric, the per-target
@@ -70,6 +89,7 @@ impl Options {
             strength: 32,
             matte: [0, 0, 0],
             exhaustive_background: false,
+            size: Size::Screen,
         }
     }
 }
@@ -188,7 +208,22 @@ pub fn convert(img: &image::DynamicImage, opts: &Options) -> Result<Conversion, 
 
     let normalised = normalise::normalise(img, opts.matte)?;
     let linear = resize::to_linear(&normalised);
-    let target = resize::letterbox(&linear, mode, srgb8_to_linear(opts.matte));
+    let target = match opts.size {
+        Size::Screen => resize::letterbox(&linear, mode, srgb8_to_linear(opts.matte)),
+        Size::Native => {
+            if !matches!(mode.constraint, ConstraintRule::Planar { .. }) {
+                return Err(ConvertError::NativeSizeNeedsFreePalette);
+            }
+            if linear.width > NATIVE_MAX_DIMENSION || linear.height > NATIVE_MAX_DIMENSION {
+                return Err(ConvertError::DimensionsTooLarge {
+                    width: linear.width,
+                    height: linear.height,
+                    max: NATIVE_MAX_DIMENSION,
+                });
+            }
+            linear
+        }
+    };
 
     match mode.constraint {
         ConstraintRule::Planar { max_planes } => {
@@ -397,7 +432,7 @@ fn convert_planar(
     let mean_error = (error_sum / target.pixels.len() as f64) as f32;
 
     let already_constrained =
-        planar_input_already_constrained(normalised, mode, bits_per_gun, budget);
+        planar_input_already_constrained(normalised, target, bits_per_gun, budget);
 
     Ok(Conversion {
         machine_id: machine.id.to_owned(),
@@ -614,17 +649,16 @@ fn cell_input_already_constrained(
     true
 }
 
-/// Pre-pass for planar targets: dimensions match, every channel sits on
-/// the gamut grid, and the distinct colour count fits the budget.
+/// Pre-pass for planar targets: the input needed no resampling (its
+/// dimensions match the target's), every channel sits on the gamut grid,
+/// and the distinct colour count fits the budget.
 fn planar_input_already_constrained(
     normalised: &Rgb8Image,
-    mode: &ScreenMode,
+    target: &LinearImage,
     bits_per_gun: u8,
     budget: usize,
 ) -> bool {
-    if normalised.width != u32::from(mode.paper_width)
-        || normalised.height != u32::from(mode.paper_height)
-    {
+    if normalised.width != target.width || normalised.height != target.height {
         return false;
     }
     let mut distinct: Vec<[u8; 3]> = Vec::new();

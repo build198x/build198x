@@ -123,6 +123,11 @@ pub enum ConvertError {
     /// diffusion is supported for free-palette (planar) targets only,
     /// because diffused error cannot respect attribute-cell boundaries.
     DiffusionNeedsFreePalette,
+    /// [`Size::Native`](pipeline::Size::Native) requested for a
+    /// cell-constrained mode. Spectrum and C64 screens are whole screens by
+    /// definition; only free-palette (planar) targets keep art at its own
+    /// size.
+    NativeSizeNeedsFreePalette,
     /// A `format::*` bridge was called on a conversion for a different
     /// machine or mode.
     WrongTarget {
@@ -177,6 +182,12 @@ impl core::fmt::Display for ConvertError {
                 write!(
                     f,
                     "error diffusion is only supported for free-palette (planar) targets"
+                )
+            }
+            Self::NativeSizeNeedsFreePalette => {
+                write!(
+                    f,
+                    "native size is only supported for free-palette (planar) targets"
                 )
             }
             Self::WrongTarget {
