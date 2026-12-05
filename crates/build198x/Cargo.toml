@@ -31,7 +31,7 @@ format198x-commodore-amiga-adf = "0.3.5"
 format198x-sinclair-zx-spectrum-scr = "0.1.1"
 format198x-commodore-c64-koala = "0.1.1"
 format198x-commodore-c64-art-studio = "0.1.1"
-format198x-commodore-amiga-ilbm = "0.1.1"
+format198x-commodore-amiga-ilbm = "0.1.3"
 # The BASIC tokenisers graduated from Emu198x to Format198x, and the TAP
 # container crate the Spectrum build wraps them in. Consumed from crates.io
 # like the codecs above; the `basic` subcommand delegates to them.
