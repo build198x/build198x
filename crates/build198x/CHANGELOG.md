@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/build198x/build198x/compare/build198x-v0.4.3...build198x-v0.5.0) - 2026-12-05
+
+### Added
+
+- write raw Amiga bitplanes for INCBIN, and keep art at its own size
+
+### Dependencies
+
+- *(deps)* bump format198x-commodore-amiga-ilbm to 0.1.3
+
+### Fixed
+
+- keep an Amiga image's own colours when it has no more than the palette holds
+
 ## [0.4.3](https://github.com/build198x/build198x/compare/build198x-v0.4.2...build198x-v0.4.3) - 2026-12-03
 
 ### Added
