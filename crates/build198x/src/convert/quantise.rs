@@ -4,6 +4,10 @@
 //!
 //! Median-cut rules (documented per the plan, all deterministic):
 //!
+//! - **Few colours:** an image with no more distinct colours than the
+//!   budget keeps exactly those colours, in first-seen order; no bucket is
+//!   split. Splitting at the middle pixel can cut through one colour's run
+//!   and average it with its neighbour into a colour the image never had.
 //! - Buckets hold pixel indices. Splitting repeats until the colour budget
 //!   is reached or no bucket is splittable (zero range in every channel).
 //! - **Bucket selection:** the bucket with the widest single-channel range;
@@ -36,6 +40,9 @@ use super::colour::SRGB_TO_LINEAR;
 pub fn median_cut(pixels: &[[f32; 3]], budget: usize) -> Vec<[f32; 3]> {
     if pixels.is_empty() || budget == 0 {
         return Vec::new();
+    }
+    if let Some(colours) = distinct_within(pixels, budget) {
+        return colours;
     }
 
     // Buckets of pixel indices; start with everything in one bucket.
@@ -101,6 +108,23 @@ pub fn median_cut(pixels: &[[f32; 3]], budget: usize) -> Vec<[f32; 3]> {
             ]
         })
         .collect()
+}
+
+/// The image's distinct colours in first-seen order, or `None` once there
+/// are more than `budget` of them. Colours compare by bit pattern, so equal
+/// sRGB inputs (which decode through one LUT) always match.
+fn distinct_within(pixels: &[[f32; 3]], budget: usize) -> Option<Vec<[f32; 3]>> {
+    let mut seen: Vec<[u32; 3]> = Vec::with_capacity(budget + 1);
+    for p in pixels {
+        let bits = p.map(f32::to_bits);
+        if !seen.contains(&bits) {
+            if seen.len() == budget {
+                return None;
+            }
+            seen.push(bits);
+        }
+    }
+    Some(seen.iter().map(|bits| bits.map(f32::from_bits)).collect())
 }
 
 /// Encode a linear value back to the nearest 8-bit sRGB code by searching

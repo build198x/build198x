@@ -33,6 +33,34 @@ fn median_cut_recovers_a_known_four_colour_image() {
     assert_eq!(palette, expected);
 }
 
+/// A logo's worth of flat colours in uneven amounts: background, two inks
+/// and an outline, already on the 4-bit grid. Median-cut splits a bucket at
+/// its middle pixel, which can land inside one colour's run and average two
+/// colours into one the art never had.
+#[test]
+fn few_flat_colours_come_back_exactly_whatever_their_counts() {
+    let runs: [([u8; 3], usize); 4] = [
+        ([255, 0, 255], 7246),
+        ([17, 187, 238], 3766),
+        ([255, 204, 0], 3606),
+        ([0, 0, 0], 2982),
+    ];
+    let pixels: Vec<[f32; 3]> = runs
+        .iter()
+        .flat_map(|&(colour, count)| std::iter::repeat_n(srgb8_to_linear(colour), count))
+        .collect();
+    let img = LinearImage {
+        width: 320,
+        height: 55,
+        pixels,
+    };
+    let palette = generate_palette(&img, 32, 4);
+
+    let mut expected: Vec<Rgb> = runs.iter().map(|&([r, g, b], _)| Rgb { r, g, b }).collect();
+    expected.sort_unstable_by_key(|c| (c.r, c.g, c.b));
+    assert_eq!(palette, expected);
+}
+
 #[test]
 fn gamut_rounded_channels_satisfy_the_nibble_identity() {
     for v in 0..=255u8 {
