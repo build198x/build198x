@@ -78,10 +78,8 @@ const MUTATIONS: &[Mutation] = &[
         name: "hash-chain-loop",
         needs_path: true,
         checksum_repaired: true,
-        verify: "directory cycle",
-        // check() keeps one visited set for the whole walk, so a link back to
-        // a header it has seen is a directory cycle, never a hash-chain one.
-        problems: &["cycle (directory)"],
+        verify: "hash chain loop",
+        problems: &["cycle (hash chain)"],
         apply: hash_chain_loop,
     },
     Mutation {
@@ -97,9 +95,7 @@ const MUTATIONS: &[Mutation] = &[
         needs_path: true,
         checksum_repaired: false,
         verify: "OFS data-block checksum",
-        // check() reads each OFS data checksum twice, once from the pointer
-        // table and once along the linked chain, so one bad block reports twice.
-        problems: &["checksum (data)", "checksum (data)"],
+        problems: &["checksum (data)"],
         apply: data_checksum,
     },
     Mutation {
