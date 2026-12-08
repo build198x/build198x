@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1](https://github.com/build198x/build198x/compare/build198x-adf-v0.5.0...build198x-adf-v0.5.1) - 2026-12-08
+
+### Fixed
+
+- *(adf)* retain isolated fixture checks with ADF 0.3.8
+
 ## [0.4.1](https://github.com/build198x/build198x/compare/build198x-adf-v0.4.0...build198x-adf-v0.4.1) - 2026-12-03
 
 ### Added
