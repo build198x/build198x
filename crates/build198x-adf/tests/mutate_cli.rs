@@ -280,7 +280,7 @@ fn directory_mutations_damage_only_the_selected_header() {
             let header = header_of(&source, path);
             for (name, reason, repaired) in [
                 ("header-checksum", "header checksum", false),
-                ("hash-chain-loop", "directory cycle", true),
+                ("hash-chain-loop", "hash chain loop", true),
                 ("hash-chain-range", "block pointer out of range", true),
             ] {
                 let output = format!("{name}-{}.adf", path.replace('/', "-"));
@@ -327,7 +327,7 @@ fn directory_mutations_damage_only_the_selected_header() {
                         problems
                             == vec![Problem::Cycle {
                                 block: header,
-                                what: "directory",
+                                what: "hash chain",
                             }]
                     }
                     _ => matches!(
@@ -455,12 +455,10 @@ fn data_mutations_damage_only_the_first_data_block() {
             );
             let problems = fixture.check().problems;
             let expected = match name {
-                "data-checksum" => {
-                    problems.len() == 2
-                        && problems.iter().all(|p| {
-                            matches!(p, Problem::Checksum { block, what: "data", .. } if *block == first)
-                        })
-                }
+                "data-checksum" => matches!(
+                    problems.as_slice(),
+                    [Problem::Checksum { block, what: "data", .. }] if *block == first
+                ),
                 "data-owner" => matches!(
                     problems.as_slice(),
                     [Problem::InvalidField { block, field: "header key", expected, found, .. }]
