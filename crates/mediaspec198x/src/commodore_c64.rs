@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// `emu198x-v1`: transcription of Emu198x's VIC-II palette — the charter's
-/// labelled emulator-table exception (the umbrella decision *`mediaspec198x`: the shared
+/// labelled emulator-table exception (the 198x family's decision *`mediaspec198x`: the shared
 /// media capability-spec layer* (private), § 4). Source: `Emu198x/crates/mos-vic-ii/src/palette.rs` (`PALETTE`,
 /// ARGB32 with the alpha byte dropped). Hardware index order 0–15.
 const EMU198X_V1: &[Rgb] = &[

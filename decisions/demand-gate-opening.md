@@ -1,7 +1,7 @@
 # Decision: the demand gate is open — curriculum production is the triggering need
 
 **Status:** Active. Satisfies the demand-gate requirement in
-the umbrella decision *Build198x is a sibling: the build-tools pipeline (asset conversion, packing, media mastering)* (private) ("the
+the 198x family's decision *Build198x is a sibling: the build-tools pipeline (asset conversion, packing, media mastering)* (private) ("the
 project starts when a concrete need appears, not before").
 
 **Date:** 2026-06-11.

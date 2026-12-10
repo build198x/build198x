@@ -1,6 +1,6 @@
 # Decision: the Play198x boundary — preview is a diagnostic, decode is scoped
 
-**Status:** Active. Interprets the umbrella decisions
+**Status:** Active. Interprets the 198x family's decisions
 *Build198x is a sibling: the build-tools pipeline (asset conversion, packing, media mastering)* (private) and
 *Play198x is a sibling: the retro media player/viewer (audio, image, animation)* (private) for this
 workspace.

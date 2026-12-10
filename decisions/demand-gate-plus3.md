@@ -1,7 +1,7 @@
 # Master an authored loader and CODE onto a standard +3 disk
 
 Accepted 2026-10-14 for the cross-stack Spectrum qualification consumer
-(umbrella issue #84, "Cover native media, snapshots and save-state formats by valid execution route" (private)). This opens the
+(private 198x issue #84, "Cover native media, snapshots and save-state formats by valid execution route"). This opens the
 disk scope deferred by `demand-gate-basic.md`; it does not expand that command.
 
 `build198x plus3` takes an authored BASIC listing and raw assembled CODE with an

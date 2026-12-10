@@ -10,7 +10,7 @@
 //! library, not extracted from any emulator — with one labelled exception:
 //! `emu198x-*` palette interpretations transcribe Emu198x's actual tables by
 //! design, citing the emulator source file as provenance. See the binding
-//! umbrella decision *`mediaspec198x`: the shared media capability-spec
+//! 198x family decision *`mediaspec198x`: the shared media capability-spec
 //! layer* (private).
 //!
 //! Source citations in this crate name the published book, data sheet or

@@ -3,7 +3,7 @@
 # --publish. The package's name comes from [package.metadata.npm] in
 # Cargo.toml; its version is the crate's, which is the workspace release
 # version, so each build198x release publishes the lint it released. Publishing runs only from .github/workflows/publish-npm.yml,
-# on a release tag, with npm trusted publishing and provenance (the umbrella decision *Browser bundles ship as npm
+# on a release tag, with npm trusted publishing and provenance (the 198x family's decision *Browser bundles ship as npm
 # packages, built once by their producer* (private)); the first version of a
 # new package is published by hand, once.
 set -euo pipefail

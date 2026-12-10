@@ -1,7 +1,7 @@
 # Zero dependencies, by design: Emu198x consumes this crate by pinned git rev
 # to validate its renderers against the spec, and must never inherit the
 # converter's image/palette dependency graph. Binding decision:
-# the umbrella decision *`mediaspec198x`: the shared media capability-spec
+# the 198x family's decision *`mediaspec198x`: the shared media capability-spec
 # layer* (private), "Zero dependencies, const Rust".
 [package]
 name = "mediaspec198x"

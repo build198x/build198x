@@ -23,7 +23,7 @@ Two halves, one seam:
 ## Why the seam falls here
 
 By the resolved framing/mastering rule
-(the umbrella decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)):
+(the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)):
 a container whose content is the assembled program *and nothing else* is an
 Asm198x framing; the moment a second artifact joins, it is mastering. A bootable
 ADF is never just the program — it carries a boot block and an authored
@@ -37,7 +37,7 @@ assembly, not emulation, not playback.
 
 The Amiga-assembly capture pipeline mastered ADFs with `xdftool` inside the
 `commodore-amiga` Docker image, the last build-image holdout of
-the umbrella decision *Code198x's dev workflow migrates onto Emu198x + Asm198x* (private).
+the 198x family's decision *Code198x's dev workflow migrates onto Emu198x + Asm198x* (private).
 A family-owned ADF master is what let that image retire, so the need was present
 rather than speculative.
 
