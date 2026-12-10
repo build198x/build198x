@@ -45,7 +45,7 @@ A **second consumer that is real**, which is either:
   fired the screen-codec split); or
 - a **committed** public crates.io audience. The tools exist in their own right
   and should be usable by anyone — see
-  [`../../../decisions/family-tools-are-general.md`](../../../decisions/family-tools-are-general.md).
+  the umbrella decision *The family tools are general tools, curriculum-prioritised, not curriculum-bounded* (private).
   The bar is a committed audience with a plausible consumer, not a hypothetical
   one; the same bar the licensing-split record sets for publishing.
 
@@ -61,7 +61,7 @@ library workspace exists: per-package versioning, no cargo-dist, OIDC publish.
 **Naming:** `format198x-{manufacturer}-{system}-{format}`. Formats are always
 namespaced by system because retro extensions collide across machines (ADF, DSK,
 TAP). The org prefix is bound by
-[`../../../decisions/crate-naming.md`](../../../decisions/crate-naming.md) and is
+the umbrella decision *Published crates carry their org as a prefix* (private) and is
 *added* rather than replacing a category word — an Emu198x format crate becomes
 `emu198x-format-*`, not `emu198x-*`.
 

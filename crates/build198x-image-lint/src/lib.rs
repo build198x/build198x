@@ -230,8 +230,8 @@ impl std::error::Error for Error {}
 /// The ZX Spectrum attribute rule for one cell's distinct palette indices:
 /// at most two colours (one INK, one PAPER), both from the same BRIGHT half.
 /// Black is index 0 in both halves, because exact matching takes the lowest
-/// index for a colour the palette lists twice. Source:
-/// `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md` § 7.
+/// index for a colour the palette lists twice. Source: Chris Smith, *The ZX
+/// Spectrum ULA* (ZX Design and Media, 2010), chapter 12 (attribute byte).
 #[must_use]
 pub fn spectrum_cell_fits(distinct: &[u8]) -> bool {
     let normal = distinct.iter().all(|&c| c <= 7);

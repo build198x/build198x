@@ -1,5 +1,5 @@
 # build198x-web — Build198x in the browser, published to npm as
-# @build198x/web (umbrella decisions/browser-bundles-ship-as-npm-packages.md).
+# @build198x/web (the umbrella decision *Browser bundles ship as npm packages, built once by their producer* (private)).
 # It holds the image lint and the sprite encoder Code198x's sprite course
 # checks and converts art with.
 # Internal to this workspace: npm is its only release, and release-plz.toml

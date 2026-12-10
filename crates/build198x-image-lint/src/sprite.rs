@@ -275,8 +275,8 @@ fn supported(profile: &SpriteProfile) -> bool {
 /// The sprite's paper stays paper. A cell without it takes its lower colour
 /// as paper and its higher as ink. A cell with no ink takes white ink, or
 /// black on white paper, so whatever is drawn there stays visible.
-/// Source: `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md`
-/// § 7 (attribute byte `FBPPPIII`; BRIGHT is the cell's).
+/// Source: Chris Smith, *The ZX Spectrum ULA* (ZX Design and Media, 2010),
+/// chapter 12 (attribute byte `FBPPPIII`; BRIGHT is the cell's).
 fn spectrum_attribute(colours: &[u8], paper: u8) -> (u8, u8) {
     let mut others: Vec<u8> = colours.iter().copied().filter(|&c| c != paper).collect();
     others.sort_unstable();

@@ -2,9 +2,9 @@
 
 **Status:** Active, binding for every codec and pipeline stage in this workspace.
 Carries [`Asm198x/asm198x/decisions/assemble-io-model.md`](../../../Asm198x/asm198x/decisions/assemble-io-model.md)'s
-correctness tiering into Build198x, as
-[`decisions/build198x-build-tools.md`](../../../decisions/build198x-build-tools.md)
-(umbrella) point 6 requires.
+correctness tiering into Build198x, as point 6 of the umbrella decision
+*Build198x is a sibling: the build-tools pipeline (asset conversion, packing, media mastering)* (private)
+requires.
 
 **Date:** 2026-06-11.
 

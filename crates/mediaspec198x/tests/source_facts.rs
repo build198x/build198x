@@ -15,7 +15,8 @@ use mediaspec198x::{
 };
 
 /// Spectrum paper is 256×192 with 32×24 cells of 8×8
-/// (`syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md` §§ 1, 6).
+/// (Chris Smith, *The ZX Spectrum ULA*, ZX Design and Media, 2010,
+/// chapters 8 and 12).
 #[test]
 fn spectrum_standard_mode_geometry() {
     let m = machine("sinclair-zx-spectrum").expect("machine");
@@ -32,9 +33,9 @@ fn spectrum_standard_mode_geometry() {
 /// The Spectrum's sprites are software masked sprites drawn into the
 /// standard screen: whole-byte widths, 1 bit per pixel, the attribute rule,
 /// and a mask ANDed under the data
-/// (`reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md`
-/// §§ 2.2–2.3; `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md`
-/// § 3).
+/// (Dean Belfield's lib-spectrum masked sprite routines,
+/// <https://github.com/breakintoprogram/lib-spectrum>; Chris Smith, *The ZX
+/// Spectrum ULA*, ZX Design and Media, 2010, chapter 15).
 #[test]
 fn spectrum_software_masked_sprite() {
     let m = machine("sinclair-zx-spectrum").expect("machine");
@@ -86,7 +87,8 @@ fn spectrum_emu198x_v1_matches_transcription() {
 
 /// C64 multicolour bitmap is 160×200 in double-wide (2:1) pixels with 4×8
 /// cells, three free per-cell colours, and a 16-colour palette
-/// (`syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md` § 5).
+/// (*Commodore 64 Programmer's Reference Guide*, Commodore, 1983,
+/// chapter 3).
 #[test]
 fn c64_multicolour_mode_geometry() {
     let m = machine("commodore-c64").expect("machine");
@@ -201,8 +203,7 @@ fn c64_community_interpretations_match_vpl_files() {
 /// Amiga OCS lores PAL is 320×256 with at most 5 bitplanes; hires halves
 /// the pixel width and caps at 4 planes; the colour registers are 4 bits
 /// per gun = a 4096-colour gamut
-/// (`syntheses/commodore-amiga/amiga-graphics-display.md` §§ 2.2–2.4, 6,
-/// 11.1).
+/// (*Amiga Hardware Reference Manual*, 3rd edition, Commodore-Amiga, Inc.).
 #[test]
 fn amiga_ocs_modes_and_gamut() {
     let m = machine("commodore-amiga-ocs").expect("machine");

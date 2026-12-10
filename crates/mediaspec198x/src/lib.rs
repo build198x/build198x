@@ -10,10 +10,11 @@
 //! library, not extracted from any emulator — with one labelled exception:
 //! `emu198x-*` palette interpretations transcribe Emu198x's actual tables by
 //! design, citing the emulator source file as provenance. See the binding
-//! decision at `198x/decisions/shared-media-spec.md`.
+//! umbrella decision *`mediaspec198x`: the shared media capability-spec
+//! layer* (private).
 //!
-//! Source citations in this crate are file paths relative to the `198x/`
-//! umbrella root (e.g. `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md`).
+//! Source citations in this crate name the published book, data sheet or
+//! library each fact comes from.
 //!
 //! Palette interpretation names are **content-versioned and frozen**: a
 //! published name (`emu198x-v1`, `pepto-v1`) never changes its values. A
@@ -185,21 +186,22 @@ pub enum ConstraintRule {
     /// selected by the cell's BRIGHT bit — BRIGHT applies to ink and paper
     /// together, never separately. Black is shared across the two halves
     /// (the bright bit has no effect when no primaries are active).
-    /// Source: `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md` § 7
-    /// (attribute byte format; "Why BRIGHT applies to both INK and PAPER").
+    /// Source: Chris Smith, *The ZX Spectrum ULA* (ZX Design and Media,
+    /// 2010), chapter 12 (attribute byte format; the BRIGHT bit applies to
+    /// the colour multiplexer's output, so to INK and PAPER together).
     SpectrumAttr,
     /// C64 standard ("hires") bitmap rule: per 8×8 cell, two freely chosen
     /// colours from the 16-colour palette (the cell's screen-RAM byte
     /// carries both nybbles). Source:
-    /// `syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md` § 5
-    /// ("Standard bitmap mode").
+    /// *Commodore 64 Programmer's Reference Guide* (Commodore, 1983),
+    /// chapter 3 (standard bitmap mode).
     C64Hires,
     /// C64 multicolour bitmap rule: per 4×8 cell of double-wide pixels,
     /// three freely chosen per-cell colours (screen-RAM upper and lower
     /// nybbles plus the colour-RAM nybble) plus **one global background
     /// colour** (`$D021`) shared by every cell on screen. Source:
-    /// `syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md` § 5
-    /// ("Multicolour bitmap mode").
+    /// *Commodore 64 Programmer's Reference Guide* (Commodore, 1983),
+    /// chapter 3 (multicolour bitmap mode).
     C64Multicolour,
     /// Planar bitplane rule: up to `max_planes` bitplanes give a per-screen
     /// indexed palette of `2^planes` entries; the palette itself is
@@ -229,7 +231,7 @@ pub struct BorderGeometry {
 /// through it.
 ///
 /// The axes are shared with the tile-machine model planned for `build198x
-/// tiles` (`Build198x/build198x/docs/plans/2026-12-01-nes-tiles.md`), so a
+/// tiles` (the plan in `docs/plans/2026-12-01-nes-tiles.md`), so a
 /// machine's sprites and tiles are described in the same terms.
 ///
 /// `#[non_exhaustive]`: hardware-sprite machines will add fields (sprites
