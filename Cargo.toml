@@ -2,10 +2,11 @@
 # data packing, and media mastering. One workspace, many crates.
 #
 # Scope decision and the membership test live in the umbrella decision
-# record: ../decisions/build198x-build-tools.md
+# *Build198x is a sibling: the build-tools pipeline (asset conversion,
+# packing, media mastering)* (private).
 #
 # Build-time levers (baked in from line one so this never drifts toward the
-# Emu198x `cargo test` pain — see ../decisions, "build-time" notes):
+# Emu198x `cargo test` pain — see the umbrella decisions' "build-time" notes):
 #   * default-members keeps a bare `cargo build`/`test` scoped to the CLI;
 #   * [profile.dev] drops full debuginfo, the biggest `cargo test` link cost.
 # Build tools are featherweight (no wgpu/winit/audio), so this stays fast.

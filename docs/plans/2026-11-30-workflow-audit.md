@@ -36,7 +36,7 @@ difference between hosts is then Build198x's, not the assembler's.
 
 The five packaged targets: Windows x86-64, macOS Apple Silicon, macOS Intel,
 Linux x86-64 and Linux ARM64. The first three are the family's required
-matrix (stevehill1981/198x#108). Each host installs the release archive the
+matrix (umbrella issue #108, "Establish family-wide product quality and cross-platform excellence" (private)). Each host installs the release archive the
 way a user would, not a source build.
 
 ## Checks per workflow

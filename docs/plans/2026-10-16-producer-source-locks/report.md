@@ -37,7 +37,7 @@ Actual hosting/post-publication reconciliation is not exercised by a PR.
 
 These are unsigned source-lock receipts, not per-binary compiled package/features
 or signer evidence. They do not grant historical releases new claims. This is the
-Build198x rollout of [#137](https://github.com/stevehill1981/198x/issues/137);
+Build198x rollout of umbrella issue #137, "Bind published artifacts to the producer build lock" (private);
 Emu198x remains separate. Task-owned compile caches, packaging output and report
 downloads are removed before completion; compact evidence is retained here and
 in the PR. Existing target caches are preserved.

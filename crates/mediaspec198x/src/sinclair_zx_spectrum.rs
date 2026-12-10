@@ -1,29 +1,31 @@
 //! Sinclair ZX Spectrum graphics capabilities.
 //!
-//! Authored from `syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md`
-//! (whose silicon canon is Chris Smith, *The ZX Spectrum ULA*, Chs 12 + 15):
+//! Authored from Chris Smith, *The ZX Spectrum ULA* (ZX Design and Media,
+//! 2010), chapters 8, 12 and 15, with the *Complete Spectrum ROM
+//! Disassembly* (Ian Logan and Frank O'Hara, Melbourne House, 1983) for the
+//! pixel-address routine:
 //!
-//! - Paper bitmap is 256×192 pixels, 1 bit per pixel (§ 1).
+//! - Paper bitmap is 256×192 pixels, 1 bit per pixel.
 //! - The attribute table covers 32×24 cells of 8×8 pixels, one byte per
-//!   cell (§ 6).
-//! - Attribute byte `FBPPPIII`: FLASH, BRIGHT, 3-bit PAPER, 3-bit INK (§ 7).
+//!   cell.
+//! - Attribute byte `FBPPPIII`: FLASH, BRIGHT, 3-bit PAPER, 3-bit INK.
 //! - BRIGHT applies to INK and PAPER together — one brightness per cell,
-//!   never mixed (§ 7, "Why BRIGHT applies to both INK and PAPER").
+//!   never mixed.
 //! - Black is shared across the brightness halves: 8 colours × 2 levels
-//!   gives 15 distinct colours rendered from 16 indices (§ 7).
+//!   gives 15 distinct colours rendered from 16 indices.
 //!
 //! **Out of converter scope, noted not modelled:** the FLASH bit (attribute
-//! bit 7, swaps INK/PAPER every 16 frames — § 7 "FLASH timing"). A converted
+//! bit 7, swaps INK/PAPER every 16 frames). A converted
 //! image always ships FLASH=0.
 //!
-//! **Border:** the synthesis documents border *timing* (T-state budgets for
-//! border-time work, § 8) but no paper-relative border pixel geometry, so
+//! **Border:** the sources document border *timing* (T-state budgets for
+//! border-time work) but no paper-relative border pixel geometry, so
 //! [`MachineGraphics::border`]-level data is `None` here.
 //!
 //! **Sprites:** the Spectrum has no sprite hardware. Its one profile is the
-//! software masked sprite, authored from
-//! `reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md`
-//! §§ 2.2–2.3 and the bit order in the synthesis above (§ 3).
+//! software masked sprite, authored from the masked-sprite routines in
+//! Dean Belfield's lib-spectrum (<https://github.com/breakintoprogram/lib-spectrum>)
+//! and the bit order in the sources above.
 
 use crate::{
     CellGrid, ConstraintRule, MachineGraphics, NamedPalette, PaletteModel, PixelEncoding, Ratio,
@@ -31,8 +33,7 @@ use crate::{
 };
 
 /// `emu198x-v1`: transcription of Emu198x's Spectrum palette — the charter's
-/// labelled emulator-table exception (`198x/decisions/shared-media-spec.md`
-/// § 4). Source: `Emu198x/crates/common-sinclair-zx-spectrum/src/palette.rs`
+/// labelled emulator-table exception (the umbrella decision *`mediaspec198x`: the shared media capability-spec layer* (private), § 4). Source: `Emu198x/crates/common-sinclair-zx-spectrum/src/palette.rs`
 /// (`SPECTRUM_PALETTE`), which derives normal = 0xC2 / bright = 0xFF per
 /// active primary from Smith Table 16-1 emitter currents. Indices 0–7
 /// normal, 8–15 bright; indices 0 and 8 are both black.
@@ -58,9 +59,9 @@ const EMU198X_V1: &[Rgb] = &[
 // A second interpretation with the classic normal = 192 / bright = 255
 // levels (the table Fuse and many other emulators use) was removed here:
 // transcribing it from third-party emulator code violates the charter's
-// emu198x-*-only transcription rule (`198x/decisions/shared-media-spec.md`
+// emu198x-*-only transcription rule (the umbrella decision *`mediaspec198x`: the shared media capability-spec layer* (private),
 // § 4 — the labelled exception covers Emu198x's own tables, nothing else).
-// Re-add it (as e.g. `levels192-v1`) once a primary-library (`reference/`)
+// Re-add it (as e.g. `levels192-v1`) once a primary
 // source documents those levels with provenance.
 
 /// The software masked sprite: drawn into the standard screen's bitmap, so
@@ -69,18 +70,18 @@ const SOFTWARE_MASKED: SpriteProfile = SpriteProfile {
     name: "software-masked",
     mode: "standard",
     // Sprite rows are written a byte at a time into screen bytes of 8
-    // pixels (zx-spectrum-software-engines.md § 2.3, steps 5–6), so widths
+    // pixels (lib-spectrum's masked sprite routine), so widths
     // are whole bytes; any number of rows can be drawn.
     width_step: 8,
     height_step: 1,
     max_width: None,
     max_height: None,
-    // 1 bit per pixel, leftmost pixel in bit 7:
-    // syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md § 3.
+    // 1 bit per pixel, leftmost pixel in bit 7: Chris Smith, *The ZX
+    // Spectrum ULA* (ZX Design and Media, 2010), chapter 15.
     pixels: PixelEncoding::Packed { bits_per_pixel: 1 },
     colour: SpriteColour::ScreenCells,
     // screen' = (screen AND mask) OR data; mask 1 = background shows,
-    // 0 = covered: zx-spectrum-software-engines.md §§ 2.2–2.3.
+    // 0 = covered: Dean Belfield's lib-spectrum masked sprite routine.
     show_through: ShowThrough::Mask,
     // Separate blocks are the family's layout, chosen for teaching
     // (Code198x/docs/plans/2026-12-03-sprite-course.md, "Decided").
@@ -88,8 +89,8 @@ const SOFTWARE_MASKED: SpriteProfile = SpriteProfile {
     notes: "Pre-shifted copies for pixel-by-pixel movement, and \
             interleaved mask-and-data pairs as lib-spectrum stores them, \
             exist but are not modelled. Source: \
-            reference/by-system/sinclair-zx-spectrum/zx-spectrum-software-engines.md \
-            \u{a7}\u{a7} 2.2\u{2013}2.3.",
+            Dean Belfield's lib-spectrum \
+            (https://github.com/breakintoprogram/lib-spectrum).",
 };
 
 /// The ZX Spectrum graphics description.
@@ -98,8 +99,8 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
     name: "Sinclair ZX Spectrum",
     modes: &[ScreenMode {
         name: "standard",
-        // 256×192 paper, 32×24 cells of 8×8:
-        // syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md §§ 1, 6.
+        // 256×192 paper, 32×24 cells of 8×8: Chris Smith, *The ZX Spectrum
+        // ULA* (ZX Design and Media, 2010), chapters 8 and 12.
         paper_width: 256,
         paper_height: 192,
         // The Spectrum has a single pixel shape (no double-wide mode), so
@@ -114,7 +115,7 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
             free_colours: 2,
         }),
         constraint: ConstraintRule::SpectrumAttr,
-        // TODO(emu198x-harness): the synthesis documents border timing, not
+        // TODO(emu198x-harness): the sources document border timing, not
         // paper-relative border pixel geometry; refine from the Emu198x
         // framebuffer once the smoke harness lands.
         border: None,
@@ -127,6 +128,7 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
     default_interpretation: Some("emu198x-v1"),
     notes: "FLASH (attribute bit 7) exists but is out of converter scope; \
             converted images ship FLASH=0. Source: \
-            syntheses/sinclair-zx-spectrum/screen-and-attribute-memory.md \u{a7} 7.",
+            Chris Smith, The ZX Spectrum ULA (ZX Design and Media, 2010), \
+            chapter 12.",
     sprites: &[SOFTWARE_MASKED],
 };

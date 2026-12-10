@@ -1,21 +1,19 @@
 //! Commodore 64 (VIC-II) graphics capabilities.
 //!
-//! Authored from
-//! `syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md`
-//! (whose primary sources are the MOS 6567 datasheet and the C64
-//! Programmer's Reference Guide):
+//! Authored from the MOS Technology *6567 Video Interface Chip Preliminary
+//! Data Sheet* and the *Commodore 64 Programmer's Reference Guide*
+//! (Commodore, 1983), chapter 3:
 //!
-//! - **Standard ("hires") bitmap mode** (§ 5): 320×200, 1 bit per pixel,
+//! - **Standard ("hires") bitmap mode**: 320×200, 1 bit per pixel,
 //!   8×8 cells with two colours per cell — both freely chosen from the
 //!   16-colour palette via the cell's screen-RAM nybbles.
-//! - **Multicolour bitmap mode** (§ 5): effectively 160×200 in double-wide
+//! - **Multicolour bitmap mode**: effectively 160×200 in double-wide
 //!   pixels, 2 bits per pixel; per 4×8 cell, bit-pairs `01`/`10`/`11` select
 //!   three per-cell colours (screen-RAM upper/lower nybble, colour-RAM
 //!   nybble) and `00` selects the single global background (`$D021`).
-//! - The palette has 16 fixed hardware colours (colour nybbles throughout
-//!   §§ 4–5).
+//! - The palette has 16 fixed hardware colours.
 //!
-//! **Border:** § 7 documents the display window's raster/pixel placement
+//! **Border:** the data sheet documents the display window's raster/pixel placement
 //! (e.g. pixels 24–343, rasters 51–250 at 40×25) but not a paper-relative
 //! visible-border rectangle, so border geometry is `None` here.
 
@@ -25,8 +23,8 @@ use crate::{
 };
 
 /// `emu198x-v1`: transcription of Emu198x's VIC-II palette — the charter's
-/// labelled emulator-table exception (`198x/decisions/shared-media-spec.md`
-/// § 4). Source: `Emu198x/crates/mos-vic-ii/src/palette.rs` (`PALETTE`,
+/// labelled emulator-table exception (the umbrella decision *`mediaspec198x`: the shared
+/// media capability-spec layer* (private), § 4). Source: `Emu198x/crates/mos-vic-ii/src/palette.rs` (`PALETTE`,
 /// ARGB32 with the alpha byte dropped). Hardware index order 0–15.
 const EMU198X_V1: &[Rgb] = &[
     rgb(0x00, 0x00, 0x00), // 0: black
@@ -97,9 +95,9 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
     modes: &[
         ScreenMode {
             name: "hires-bitmap",
-            // 320×200, 2 colours per 8×8 block:
-            // syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md
-            // § 5 "Standard bitmap mode".
+            // 320×200, 2 colours per 8×8 block: Commodore 64 Programmer's
+            // Reference Guide (Commodore, 1983), chapter 3, standard bitmap
+            // mode.
             paper_width: 320,
             paper_height: 200,
             // Single-width pixels — the machine baseline 1:1 (multicolour
@@ -111,7 +109,7 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
                 free_colours: 2,
             }),
             constraint: ConstraintRule::C64Hires,
-            // TODO(emu198x-harness): § 7 documents display-window placement,
+            // TODO(emu198x-harness): the data sheet documents display-window placement,
             // not a visible-border rectangle; refine from the Emu198x
             // framebuffer once the smoke harness lands.
             border: None,
@@ -120,9 +118,9 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
             name: "multicolour-bitmap",
             // "Resolution is effectively 160×200 with 4 colours per 8×8
             // block", rendered as "4 double-wide pixels" per cell byte row:
-            // syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md
-            // § 5 "Multicolour bitmap mode" (+ the multicolour-text bit-pair
-            // table for the double-wide rendering).
+            // Commodore 64 Programmer's Reference Guide (Commodore, 1983),
+            // chapter 3, multicolour bitmap mode (plus the multicolour-text
+            // bit-pair table for the double-wide rendering).
             paper_width: 160,
             paper_height: 200,
             // Double-wide pixels: 2:1 against the hires baseline (same
@@ -161,7 +159,7 @@ pub const MACHINE: MachineGraphics = MachineGraphics {
     notes: "Text modes (standard, multicolour, ECM) and sprites exist but are \
             out of wave-1 converter scope; only the two bitmap modes are \
             modelled. Source: \
-            syntheses/commodore-c64/vic-ii-screen-memory-modes-sprites.md \
-            \u{a7}\u{a7} 5\u{2013}6.",
+            Commodore 64 Programmer's Reference Guide (Commodore, 1983), \
+            chapter 3.",
     sprites: &[],
 };

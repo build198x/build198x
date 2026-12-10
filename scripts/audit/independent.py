@@ -5,11 +5,11 @@ Build198x's output the way the machine does, from the primary sources, so a
 long-standing Build198x bug would show here. They are still written in this
 family, so they rank below an outside emulator or tool (step 3 of the plan).
 
-Sources, in the 198x reference library (reference/by-system/sinclair-zx-spectrum/):
-- zx-spectrum-manual.txt, chapter 24 "The memory": the display file layout
-  and the attribute byte (FLASH, BRIGHT, PAPER, INK).
-- the-complete-spectrum-rom-disassembly-dr-ian-logan-dr-frank-o-hara.txt:
-  the 17-byte header, the +00 header / +FF data flag, and the parity byte
+Sources:
+- ZX Spectrum BASIC Programming (Sinclair Research), chapter 24 "The memory":
+  the display file layout and the attribute byte (FLASH, BRIGHT, PAPER, INK).
+- The Complete Spectrum ROM Disassembly (Ian Logan and Frank O'Hara,
+  Melbourne House, 1983): the 17-byte header, the +00 header / +FF data flag, and the parity byte
   built up from every earlier byte of the block.
 """
 
