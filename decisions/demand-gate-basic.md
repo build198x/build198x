@@ -37,7 +37,7 @@ asm198x. That need was present, not speculative, so the gate opens.
 ## Why it lands here
 
 The umbrella rule in
-the umbrella decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)
+the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)
 gives Asm198x a tape whose content is the *assembled* program and nothing
 else: that is framing. The same record separates Asm198x's fixed auto-run stub
 from authored BASIC, which it places in Build198x.
@@ -48,7 +48,7 @@ container that conversion writes, the same way `image` writes a `.scr`. A
 one-program tape is not mastering: the rule keeps that word for composing more
 than one artifact, such as a loader, a loading screen and code. The tokenisers themselves
 moved to Format198x under
-the umbrella decision *A format graduates out of the project that first needed it* (private),
+the 198x family's decision *A format graduates out of the project that first needed it* (private),
 because Build198x is a consumer that is not their producer.
 
 ## Scope fence

@@ -2,7 +2,7 @@
 
 **Status:** Built (2026-11-07, build198x/build198x#60). Placement settled in
 Build198x by the umbrella record
-the umbrella decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
+the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
 **Date:** 2026-07-03, when demand fired. Placement resolved 2026-07-08. Design
 agreed and consumer replaced 2026-11-07.
@@ -65,7 +65,7 @@ protection, 128K, and other machines' tape formats.
 ## Settled ownership
 
 The seam splits by composition
-(the umbrella decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)).
+(the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private)).
 A tape whose content is the assembled program and nothing else, including the
 pasmo `--tapbas`-parity stub, is an Asm198x *framing*. Once a second artifact
 joins (a loading screen, an authored loader, another program), it is

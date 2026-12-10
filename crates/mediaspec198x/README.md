@@ -45,5 +45,5 @@ interpretation from this crate to produce RGBA is the consumer's job.
 
 ## The binding decision
 
-The 198x umbrella decision *`mediaspec198x`: the shared media capability-spec layer* (private) governs this crate:
+The 198x 198x family decision *`mediaspec198x`: the shared media capability-spec layer* (private) governs this crate:
 what belongs in it, the zero-dependency rule, and the palette freeze.

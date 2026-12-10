@@ -6,7 +6,7 @@
 # packing, media mastering)* (private).
 #
 # Build-time levers (baked in from line one so this never drifts toward the
-# Emu198x `cargo test` pain — see the umbrella decisions' "build-time" notes):
+# Emu198x `cargo test` pain — see the 198x family's decisions' "build-time" notes):
 #   * default-members keeps a bare `cargo build`/`test` scoped to the CLI;
 #   * [profile.dev] drops full debuginfo, the biggest `cargo test` link cost.
 # Build tools are featherweight (no wgpu/winit/audio), so this stays fast.

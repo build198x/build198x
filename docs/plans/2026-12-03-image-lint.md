@@ -10,7 +10,7 @@ Code198x's first asset course teaches drawing a sprite the Spectrum can show
 (code198x/docs `plans/2026-12-01-course-pilot.md`, steps 5 and 7). Each stage
 checks the learner's image in the browser. The rules already live here, in
 `mediaspec198x` and the converter, so the lint ships from here
-(the umbrella decision *Lesson capabilities ship as family packages* (private)).
+(the 198x family's decision *Lesson capabilities ship as family packages* (private)).
 
 ## What it reports
 
@@ -97,10 +97,10 @@ rules are added; the API already takes the machine by name.
    without `path` and `message`. A string keeps `js-sys` and `serde` out. It first shipped as 0.1.0 with
    its own semver in `[package.metadata.npm]`; Steve then chose to have it
    take build198x's release version, so each release republishes it and a
-   change to the lint can't miss the browser (the umbrella decision *Browser bundles ship as npm packages, built once by their producer* (private), amended 2026-12-03).
+   change to the lint can't miss the browser (the 198x family's decision *Browser bundles ship as npm packages, built once by their producer* (private), amended 2026-12-03).
 6. **`scripts/build-npm.sh` and `.github/workflows/publish-npm.yml`**, as
    Asm198x does it: publish from a release tag only, with npm trusted
-   publishing and provenance (the umbrella decision *Browser bundles ship as npm packages, built once by their producer* (private)).
+   publishing and provenance (the 198x family's decision *Browser bundles ship as npm packages, built once by their producer* (private)).
 7. **CI builds the package and runs it under Node against the PR 1
    fixtures**, so the CLI and the package give the same findings.
 8. **Steve publishes 0.1.0 by hand once and adds the npm trusted-publisher

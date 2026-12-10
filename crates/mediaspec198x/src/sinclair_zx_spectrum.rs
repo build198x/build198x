@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// `emu198x-v1`: transcription of Emu198x's Spectrum palette — the charter's
-/// labelled emulator-table exception (the umbrella decision *`mediaspec198x`: the shared media capability-spec layer* (private), § 4). Source: `Emu198x/crates/common-sinclair-zx-spectrum/src/palette.rs`
+/// labelled emulator-table exception (the 198x family's decision *`mediaspec198x`: the shared media capability-spec layer* (private), § 4). Source: `Emu198x/crates/common-sinclair-zx-spectrum/src/palette.rs`
 /// (`SPECTRUM_PALETTE`), which derives normal = 0xC2 / bright = 0xFF per
 /// active primary from Smith Table 16-1 emitter currents. Indices 0–7
 /// normal, 8–15 bright; indices 0 and 8 are both black.
@@ -59,7 +59,7 @@ const EMU198X_V1: &[Rgb] = &[
 // A second interpretation with the classic normal = 192 / bright = 255
 // levels (the table Fuse and many other emulators use) was removed here:
 // transcribing it from third-party emulator code violates the charter's
-// emu198x-*-only transcription rule (the umbrella decision *`mediaspec198x`: the shared media capability-spec layer* (private),
+// emu198x-*-only transcription rule (the 198x family's decision *`mediaspec198x`: the shared media capability-spec layer* (private),
 // § 4 — the labelled exception covers Emu198x's own tables, nothing else).
 // Re-add it (as e.g. `levels192-v1`) once a primary
 // source documents those levels with provenance.
