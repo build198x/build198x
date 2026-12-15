@@ -341,3 +341,191 @@ fn the_report_echoes_size_and_layout() {
         "palette listed in outputs: {report}"
     );
 }
+
+/// Write an indexed PNG (colour type 3, 8 bits an index) with `palette` in
+/// the order given. The `image` crate writes no indexed PNGs, so this
+/// stores the pixels in uncompressed deflate blocks.
+fn indexed_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    palette: &[[u8; 3]],
+    pick: fn(u32, u32) -> u8,
+) {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).expect("chunk fits").to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for y in 0..height {
+        raw.push(0); // no filter
+        raw.extend((0..width).map(|x| pick(x, y)));
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(i + 1 == blocks.len()));
+        let len = u16::try_from(block.len()).expect("block fits");
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"PLTE", &palette.concat());
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("write indexed PNG");
+}
+
+/// Out of red, green, blue order, with index 2 unused.
+const KEPT: [[u8; 3]; 5] = [
+    [0xff, 0xff, 0xff],
+    [0x00, 0x00, 0x00],
+    [0xff, 0x00, 0x00],
+    [0x00, 0x00, 0xff],
+    [0x00, 0xff, 0x00],
+];
+
+fn kept_pick(x: u32, y: u32) -> u8 {
+    [0, 1, 3, 4][((x + y) % 4) as usize]
+}
+
+fn kept_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "art.png",
+        "--machine",
+        AMIGA,
+        "--format",
+        "planar",
+        "--size",
+        "native",
+        "--keep-palette",
+        "-o",
+        "art.bin",
+    ];
+    args.extend_from_slice(extra);
+    args
+}
+
+#[test]
+fn keep_palette_keeps_the_png_order_and_every_index() {
+    let dir = scratch("kept");
+    indexed_png(&dir.join("art.png"), 16, 2, &KEPT, kept_pick);
+    let out = run(&dir, &kept_args(&[]));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Five entries need three planes, so eight registers: the PNG's order,
+    // the unused entry included, then black.
+    let words: Vec<u8> = KEPT
+        .iter()
+        .map(|&[r, g, b]| (u16::from(r >> 4) << 8) | (u16::from(g >> 4) << 4) | u16::from(b >> 4))
+        .chain([0, 0, 0])
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    assert_eq!(read(&dir, "art.pal.bin"), words);
+
+    // Each plane in turn, one 16-pixel word a row, MSB leftmost.
+    let mut planes = Vec::new();
+    for plane in 0..3 {
+        for y in 0..2 {
+            let word = (0..16).fold(0u16, |w, x| {
+                (w << 1) | u16::from((kept_pick(x, y) >> plane) & 1)
+            });
+            planes.extend_from_slice(&word.to_be_bytes());
+        }
+    }
+    assert_eq!(read(&dir, "art.bin"), planes);
+
+    let report = String::from_utf8(out.stdout).expect("UTF-8 report");
+    assert!(report.contains("\"kind\": \"kept\""), "{report}");
+    assert!(report.contains("\"keep_palette\": true"), "{report}");
+    assert!(report.contains("\"dither\": \"none\""), "{report}");
+    assert!(!report.contains("already constrained"), "{report}");
+}
+
+#[test]
+fn keep_palette_is_refused_without_native_size_or_with_dither() {
+    let dir = scratch("kept-usage");
+    indexed_png(&dir.join("art.png"), 16, 2, &KEPT, kept_pick);
+    let cases: [&[&str]; 3] = [
+        &[
+            "art.png",
+            "--machine",
+            AMIGA,
+            "--format",
+            "planar",
+            "--keep-palette",
+        ],
+        &kept_args(&["--dither", "fs"]),
+        &kept_args(&["--dither-strength", "8"]),
+    ];
+    for args in cases {
+        let out = run(&dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn keep_palette_needs_an_indexed_png() {
+    let dir = scratch("kept-truecolour");
+    png(&dir.join("art.png"), 16, 2, &FOUR, checker);
+    let out = run(&dir, &kept_args(&[]));
+    assert_eq!(out.status.code(), Some(3));
+    let report = String::from_utf8(out.stdout).expect("UTF-8 report");
+    assert!(report.contains("indexed PNG"), "{report}");
+}
+
+#[test]
+fn keep_palette_refuses_colours_the_machine_cannot_show_or_tell_apart() {
+    let dir = scratch("kept-bad");
+    let mut off_gamut = KEPT;
+    off_gamut[2] = [0x12, 0x34, 0x56];
+    let mut twice = KEPT;
+    twice[2] = KEPT[0];
+    for (palette, says) in [(off_gamut, "entry 2, #123456"), (twice, "entries 0 and 2")] {
+        indexed_png(&dir.join("art.png"), 16, 2, &palette, kept_pick);
+        let out = run(&dir, &kept_args(&["--force"]));
+        assert_eq!(out.status.code(), Some(4));
+        let report = String::from_utf8(out.stdout).expect("UTF-8 report");
+        assert!(report.contains(says), "{says}: {report}");
+    }
+}

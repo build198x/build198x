@@ -51,6 +51,13 @@ pub struct Options {
     pub exhaustive_background: bool,
     /// Fit the art to the mode's screen (the default) or keep its own size.
     pub size: Size,
+    /// Use these colours as the palette, in this order, instead of
+    /// generating one: free-palette (planar) targets at [`Size::Native`]
+    /// only. Every pixel must equal an entry exactly and takes that entry's
+    /// index, with no quantising or dithering. Entries the art doesn't use
+    /// still hold their registers, so a program can rely on where each
+    /// colour sits. `None` (the default) generates a palette per image.
+    pub kept_palette: Option<Vec<Rgb>>,
 }
 
 /// How the converted image's size relates to the screen mode.
@@ -90,6 +97,7 @@ impl Options {
             matte: [0, 0, 0],
             exhaustive_background: false,
             size: Size::Screen,
+            kept_palette: None,
         }
     }
 }
@@ -224,6 +232,9 @@ pub fn convert(img: &image::DynamicImage, opts: &Options) -> Result<Conversion, 
             linear
         }
     };
+    if opts.kept_palette.is_some() && opts.size != Size::Native {
+        return Err(ConvertError::KeptPaletteNeedsNativeSize);
+    }
 
     match mode.constraint {
         ConstraintRule::Planar { max_planes } => {
@@ -412,6 +423,17 @@ fn convert_planar(
     }
 
     let budget = 1usize << max_planes;
+    if let Some(kept) = &opts.kept_palette {
+        return convert_kept(
+            machine,
+            mode,
+            kept,
+            normalised,
+            budget,
+            max_planes,
+            bits_per_gun,
+        );
+    }
     let palette = quantise::generate_palette(target, budget, bits_per_gun);
     let pal = PaletteData::new(&palette, opts.metric);
 
@@ -450,6 +472,78 @@ fn convert_planar(
             cells_over_threshold: 0,
             total_cells: 0,
             already_constrained,
+        },
+    })
+}
+
+/// Planar path with the caller's palette ([`Options::kept_palette`]): check
+/// the palette fits the mode and the machine's gamut, then give each pixel
+/// the index of the entry it equals.
+fn convert_kept(
+    machine: &MachineGraphics,
+    mode: &ScreenMode,
+    kept: &[Rgb],
+    normalised: &Rgb8Image,
+    budget: usize,
+    max_planes: u8,
+    bits_per_gun: u8,
+) -> Result<Conversion, ConvertError> {
+    if kept.is_empty() || kept.len() > budget {
+        return Err(ConvertError::KeptPaletteSize {
+            entries: kept.len(),
+            max: budget,
+        });
+    }
+    for (index, c) in kept.iter().enumerate() {
+        if [c.r, c.g, c.b]
+            .iter()
+            .any(|&v| quantise::round_channel_to_gamut(v, bits_per_gun) != v)
+        {
+            return Err(ConvertError::KeptPaletteOffGamut {
+                index,
+                colour: [c.r, c.g, c.b],
+            });
+        }
+        if let Some(first) = kept[..index].iter().position(|d| d == c) {
+            return Err(ConvertError::KeptPaletteDuplicate {
+                first,
+                second: index,
+            });
+        }
+    }
+    let mut pixels = Vec::with_capacity(normalised.pixels.len());
+    for (i, &[r, g, b]) in normalised.pixels.iter().enumerate() {
+        let index = kept
+            .iter()
+            .position(|c| c.r == r && c.g == g && c.b == b)
+            .and_then(|v| u8::try_from(v).ok());
+        let Some(index) = index else {
+            let width = normalised.width as usize;
+            #[allow(clippy::cast_possible_truncation)]
+            return Err(ConvertError::NotInKeptPalette {
+                x: (i % width) as u32,
+                y: (i / width) as u32,
+                colour: [r, g, b],
+            });
+        };
+        pixels.push(index);
+    }
+    Ok(Conversion {
+        machine_id: machine.id.to_owned(),
+        mode_name: mode.name.to_owned(),
+        width: normalised.width,
+        height: normalised.height,
+        pixels,
+        n_planes: Some(needed_planes(kept.len(), max_planes)),
+        palette: kept.to_vec(),
+        interpretation: None,
+        cells: Vec::new(),
+        background: None,
+        report: Report {
+            mean_error: 0.0,
+            cells_over_threshold: 0,
+            total_cells: 0,
+            already_constrained: true,
         },
     })
 }
