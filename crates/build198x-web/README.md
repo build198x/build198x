@@ -1,9 +1,10 @@
 # @build198x/web
 
 Build198x in the browser. It holds the image lint, which reports where an
-image breaks what a retro machine can show, and the sprite encoder, which
-turns art that passes into the bytes a program draws. It's the same Rust as
-`build198x image lint` and `build198x image sprite`, compiled to WebAssembly,
+image breaks what a retro machine can show, the sprite encoder, which
+turns art that passes into the bytes a program draws, and `descaleImage`,
+which reduces enlarged art to its own size. It's the same Rust as
+`build198x image lint`, `image sprite` and `image descale`, compiled to WebAssembly,
 so the page and the command line can't disagree. Code198x's sprite course
 checks and converts learners' art with it.
 
@@ -73,6 +74,41 @@ and `height_step`, `pixels` (`{ encoding, bits_per_pixel }`), `colour`,
 `palette` (`name` and `colours` as `#rrggbb`, by colour number), whether
 pixels may be `see_through`, and the `mask` colours that `covers` and
 `shows`.
+
+## Enlarged art
+
+```js
+import init, { descaleImage, DescaleOptions } from '@build198x/web';
+
+await init();
+const options = new DescaleOptions();
+options.setSize(16, 16); // optional: the art's own size
+const result = JSON.parse(descaleImage(rgba, 64, 64, options));
+options.free();
+```
+
+`descaleImage` reduces art that arrives enlarged, such as a 400% export from
+an editor, to one pixel per art pixel. The grid starts at the top-left pixel
+and every block is the same size. Each block becomes one pixel of its colour,
+kept exactly, alpha included, so the lint still sees see-through edges and
+colours the machine can't show.
+
+The result has `width`, `height`, `scale` (`[x, y]`), `mixed_blocks` and
+`rgba` (an array of bytes). When the image can't be reduced it has
+`refused` instead, with its data:
+
+| `refused` | Means | Data |
+|---|---|---|
+| `not-whole` | the image isn't a whole multiple of the size, or whole blocks of the scale | `width`, `height`, and `size` or `scale` |
+| `not-enlarged` | no scale larger than one fits every block | `width`, `height` |
+| `mixed` | blocks hold more than one colour, so the image was resampled | `first` (`{ column, row }`), `colours`, `blocks` |
+
+Without `setSize(width, height)` or `setScale(x, y)`, the scale is the
+largest, the same across and down, at which every block holds one colour.
+Art whose own shapes all line up with a bigger grid reads as bigger blocks, so
+an editor that knows the sprite's size should set it. `setMostCommon()` keeps a
+mixed block's most common colour, never an average, instead of refusing the
+image. `descaleImage` throws for a bad buffer or a zero size or scale.
 
 ## The Spectrum's rules
 

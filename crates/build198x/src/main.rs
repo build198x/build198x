@@ -291,6 +291,9 @@ fn image_command(args: &[String]) -> ExitCode {
     if args.first().is_some_and(|a| a == "sprite") {
         return image_sprite(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "descale") {
+        return image_descale(&args[1..]);
+    }
     match parse_image_args(args) {
         Ok(ImageParse::Help) => {
             println!("{}\n\n{}", image_usage(), exit::POINTER);
@@ -807,6 +810,234 @@ fn image_sprite_usage() -> String {
          holds its block for every frame in that order. Art the machine can't\n\
          show is refused with the lint's findings, and nothing is written.\n\
          Spectrum only for now.",
+        name = env!("CARGO_PKG_NAME")
+    )
+}
+
+/// `build198x image descale <art.png> -o <out.png> [--scale N|XxY | --size
+/// WxH] [--mixed refuse|most-common] [--force] [--format text|json]` — reduce
+/// enlarged art to one pixel per art pixel. The work is in
+/// `build198x-image-lint`, which @build198x/web shares, so the sprite
+/// course's editor takes back an enlarged export the same way.
+#[allow(clippy::too_many_lines)] // One linear validation pass, as image sprite.
+fn image_descale(args: &[String]) -> ExitCode {
+    use build198x_image_lint::{DescaleError, DescaleOptions, Grid, Mixed};
+    let (fmt, args) = match adf_take_format(args) {
+        Ok(v) => v,
+        Err(e) => return image_descale_arg_error(&e),
+    };
+    let mut input: Option<&String> = None;
+    let mut output: Option<&String> = None;
+    let mut grid: Option<Grid> = None;
+    let mut mixed = Mixed::Refuse;
+    let mut force = false;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let mut value = || {
+            i += 1;
+            args.get(i).ok_or_else(|| format!("{flag} needs a value"))
+        };
+        let pair = |v: &str| {
+            let parse = |s: &str| s.parse::<u32>().ok().filter(|&n| n > 0);
+            match v.split_once(['x', 'X']) {
+                Some((a, b)) => parse(a).zip(parse(b)),
+                None => parse(v).map(|n| (n, n)),
+            }
+        };
+        let parsed: Result<(), String> = match flag {
+            "--help" | "-h" => {
+                println!("{}\n\n{}", image_descale_usage(), exit::POINTER);
+                return ExitCode::SUCCESS;
+            }
+            "-o" | "--output" => value().map(|v| output = Some(v)),
+            "--scale" | "--size" if grid.is_some() => {
+                Err("give one of --scale and --size".to_owned())
+            }
+            "--scale" => value().and_then(|v| match pair(v) {
+                Some((x, y)) => {
+                    grid = Some(Grid::Scale { x, y });
+                    Ok(())
+                }
+                None => Err(format!(
+                    "--scale takes N or XxY, such as 4 or 2x1, not `{v}`"
+                )),
+            }),
+            "--size" => value().and_then(|v| match pair(v).filter(|_| v.contains(['x', 'X'])) {
+                Some((width, height)) => {
+                    grid = Some(Grid::Size { width, height });
+                    Ok(())
+                }
+                None => Err(format!(
+                    "--size takes WIDTHxHEIGHT, such as 16x16, not `{v}`"
+                )),
+            }),
+            "--mixed" => value().and_then(|v| match v.as_str() {
+                "refuse" => {
+                    mixed = Mixed::Refuse;
+                    Ok(())
+                }
+                "most-common" => {
+                    mixed = Mixed::MostCommon;
+                    Ok(())
+                }
+                _ => Err(format!("--mixed takes refuse or most-common, not `{v}`")),
+            }),
+            "--force" => {
+                force = true;
+                Ok(())
+            }
+            other if other.starts_with('-') && other.len() > 1 => {
+                Err(format!("unknown flag `{other}`"))
+            }
+            _ if input.is_some() => Err("one image at a time".to_owned()),
+            _ => {
+                input = Some(&args[i]);
+                Ok(())
+            }
+        };
+        if let Err(e) = parsed {
+            return image_descale_arg_error(&e);
+        }
+        i += 1;
+    }
+    let Some(input) = input else {
+        return image_descale_arg_error("no image given");
+    };
+    let Some(output) = output else {
+        return image_descale_arg_error("no output given (-o <out.png>)");
+    };
+    let out_path = Path::new(output);
+    if aliases_input(out_path, &[input]) {
+        eprintln!("build198x image descale: the output {output} is the input; nothing written");
+        return ExitCode::from(exit::OUTPUT);
+    }
+    if !force && out_path.exists() {
+        eprintln!("build198x image descale: output {output} exists (pass --force to overwrite)");
+        return ExitCode::from(exit::OUTPUT);
+    }
+    let image = match image_read("descale", input) {
+        Ok(image) => image,
+        Err((code, message)) => {
+            eprintln!("{message}");
+            return ExitCode::from(code);
+        }
+    };
+    let options = DescaleOptions {
+        grid: grid.unwrap_or_default(),
+        mixed,
+    };
+    let descaled = match build198x_image_lint::descale(image_lint_pixels(&image), &options) {
+        Ok(d) => d,
+        Err(e) => {
+            // The flags refuse a zero scale or size, so an empty result
+            // means the image has no pixels.
+            let code = match e {
+                DescaleError::Empty => exit::INPUT,
+                _ => exit::BUILD,
+            };
+            match fmt {
+                AdfFormat::Text => {
+                    eprintln!("build198x image descale: {input}: {e}; nothing written");
+                    if matches!(
+                        e,
+                        DescaleError::NotEnlarged { .. } | DescaleError::Mixed { .. }
+                    ) {
+                        eprintln!(
+                            "  pass --size with the art's size, and --mixed most-common to keep \
+                             each block's most common colour"
+                        );
+                    }
+                }
+                AdfFormat::Json => println!(
+                    "{{\"tool_version\":\"{}\",\"input\":\"{}\",{},\"message\":\"{}\"}}",
+                    json_escape(env!("CARGO_PKG_VERSION")),
+                    json_escape(input),
+                    e.json_fields(),
+                    json_escape(&e.to_string())
+                ),
+            }
+            return ExitCode::from(code);
+        }
+    };
+
+    let Some(buffer) =
+        image::RgbaImage::from_raw(descaled.width, descaled.height, descaled.rgba.clone())
+    else {
+        eprintln!("build198x image descale: internal error: the reduced image has the wrong size");
+        return ExitCode::from(exit::BUILD);
+    };
+    let mut png = Vec::new();
+    if let Err(e) = buffer.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png) {
+        eprintln!("build198x image descale: cannot encode {output}: {e}");
+        return ExitCode::from(exit::OUTPUT);
+    }
+    if let Err(e) = write_atomic(out_path, &png) {
+        eprintln!("build198x image descale: {e}");
+        return ExitCode::from(exit::OUTPUT);
+    }
+    match fmt {
+        AdfFormat::Text => {
+            println!(
+                "{input}: {}x{} at {}x{} -> {output}: {}x{}",
+                image.width,
+                image.height,
+                descaled.scale_x,
+                descaled.scale_y,
+                descaled.width,
+                descaled.height
+            );
+            if descaled.mixed_blocks > 0 {
+                let plural = if descaled.mixed_blocks == 1 { "" } else { "s" };
+                println!(
+                    "  {} block{plural} held more than one colour and took the most common",
+                    descaled.mixed_blocks
+                );
+            }
+        }
+        AdfFormat::Json => println!(
+            "{{\"tool_version\":\"{}\",\"input\":\"{}\",\"output\":\"{}\",\
+             \"width\":{},\"height\":{},\"scale\":[{},{}],\"mixed_blocks\":{}}}",
+            json_escape(env!("CARGO_PKG_VERSION")),
+            json_escape(input),
+            json_escape(output),
+            descaled.width,
+            descaled.height,
+            descaled.scale_x,
+            descaled.scale_y,
+            descaled.mixed_blocks
+        ),
+    }
+    ExitCode::SUCCESS
+}
+
+fn image_descale_arg_error(msg: &str) -> ExitCode {
+    eprintln!(
+        "build198x image descale: {msg}\n\n{}",
+        image_descale_usage()
+    );
+    ExitCode::from(exit::USAGE)
+}
+
+fn image_descale_usage() -> String {
+    format!(
+        "{name} image descale — reduce enlarged art to one pixel per art pixel\n\n\
+         usage:\n\
+         \x20 {name} image descale <art.png> -o <out.png> [--scale N|XxY | --size WxH]\n\
+         \x20     [--mixed refuse|most-common] [--force] [--format text|json]\n\n\
+         For art exported at 400% or enlarged for sharing. The grid starts at the\n\
+         top-left pixel and every block is the same size; each block becomes one\n\
+         pixel of its colour, kept exactly, alpha included.\n\
+         \x20 (neither)      find the largest scale, the same across and down, at\n\
+         \x20                which every block holds one colour\n\
+         \x20 --scale N|XxY  blocks this many pixels wide and high\n\
+         \x20 --size WxH     the art's own size; the image must be a whole multiple\n\
+         \x20 --mixed        a block of more than one colour means the image was\n\
+         \x20                resampled: refuse it (the default), or keep its most\n\
+         \x20                common colour, never an average\n\n\
+         Art whose shapes all line up with a bigger grid reads as bigger blocks,\n\
+         so give --size when you know it. Snapping to a palette and fixing\n\
+         see-through edges are other steps: `image lint` reports both.",
         name = env!("CARGO_PKG_NAME")
     )
 }
@@ -2037,6 +2268,7 @@ fn top_usage() -> String {
          \x20 {name} image <input.png> [more inputs...] --machine <id> --format <f> [options]\n\
          \x20 {name} image lint <image.png>... --machine <id> [--mask <mask.png>] [--size WxH]\n\
          \x20 {name} image sprite <art.png> --machine <id> -o <name> [--mask <mask.png>] [--frame WxH]\n\
+         \x20 {name} image descale <art.png> -o <out.png> [--scale N|XxY | --size WxH]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\

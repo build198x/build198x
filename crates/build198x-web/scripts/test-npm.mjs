@@ -3,8 +3,9 @@
 // cases.json lists, the same check `build198x image lint` passes in
 // crates/build198x/tests/image_lint_cli.rs. It then encodes the jar sprite
 // and checks the bytes equal the goldens `build198x image sprite` is held to
-// in crates/build198x/tests/image_sprite_cli.rs. Run scripts/build-npm.sh
-// first.
+// in crates/build198x/tests/image_sprite_cli.rs, and reduces the enlarged
+// jar fixtures as crates/build198x/tests/image_descale_cli.rs does. Run
+// scripts/build-npm.sh first.
 //
 //   node crates/build198x-web/scripts/test-npm.mjs
 import { readFileSync } from 'node:fs';
@@ -15,9 +16,10 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, '..', 'pkg');
 const fixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image-lint', 'sinclair-zx-spectrum');
+const descaleFixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image-descale');
 const goldens = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'golden', 'image-sprite', 'sinclair-zx-spectrum');
 
-const { default: init, lintImage, LintOptions, encodeSprite, spriteProfile, SpriteOptions } = await import(
+const { default: init, lintImage, LintOptions, encodeSprite, spriteProfile, SpriteOptions, descaleImage, DescaleOptions } = await import(
   join(pkg, 'build198x_web.js')
 );
 await init({ module_or_path: readFileSync(join(pkg, 'build198x_web_bg.wasm')) });
@@ -126,6 +128,31 @@ const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readF
   check(
     profile.name === 'software-masked' && profile.palette.colours.length === 16 && profile.see_through === false,
     'spriteProfile describes the software masked sprite'
+  );
+}
+
+// An enlarged jar comes back as the reference's pixels; a noisy one is
+// refused unless the most common colour is asked for.
+{
+  const art = decodePng(join(fixtures, 'reference.png'));
+  const big = decodePng(join(descaleFixtures, 'reference-4x.png'));
+  const result = JSON.parse(descaleImage(big.rgba, big.width, big.height, new DescaleOptions()));
+  check(
+    result.width === 16 && JSON.stringify(result.scale) === '[4,4]' && JSON.stringify(result.rgba) === JSON.stringify([...art.rgba]),
+    'reference-4x.png descales to reference.png'
+  );
+
+  const noisy = decodePng(join(descaleFixtures, 'reference-4x-noisy.png'));
+  const options = new DescaleOptions();
+  options.setSize(16, 16);
+  const refused = JSON.parse(descaleImage(noisy.rgba, noisy.width, noisy.height, options));
+  check(refused.refused === 'mixed' && refused.blocks === 3, 'reference-4x-noisy.png is refused with three mixed blocks');
+  options.setMostCommon();
+  const kept = JSON.parse(descaleImage(noisy.rgba, noisy.width, noisy.height, options));
+  options.free();
+  check(
+    kept.mixed_blocks === 3 && JSON.stringify(kept.rgba) === JSON.stringify([...art.rgba]),
+    'reference-4x-noisy.png with the most common colour descales to reference.png'
   );
 }
 

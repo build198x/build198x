@@ -18,11 +18,16 @@
 //! [`encode_sprite`] turns lint-clean art into the bytes a program draws,
 //! following the machine's sprite profile. It runs the lint first and
 //! refuses art with findings.
+//!
+//! [`descale`] reduces art that arrives enlarged, such as a 400% export
+//! from an editor, to one pixel per art pixel before either sees it.
 
 use mediaspec198x::{ConstraintRule, Rgb};
 
+mod descale;
 mod sprite;
 
+pub use descale::{DescaleError, DescaleOptions, Descaled, Grid, Mixed, descale};
 pub use sprite::{EncodeError, Frame, Sprite, SpriteOptions, encode_sprite, sprite_profile};
 
 /// An image as RGBA bytes, four per pixel, row by row.
