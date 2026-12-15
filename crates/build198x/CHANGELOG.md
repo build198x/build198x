@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2](https://github.com/build198x/build198x/compare/build198x-v0.5.1...build198x-v0.5.2) - 2026-12-15
+
+### Added
+
+- reduce enlarged pixel art to its own size, on the command line and in the browser
+
 ## [0.5.0](https://github.com/build198x/build198x/compare/build198x-v0.4.3...build198x-v0.5.0) - 2026-12-05
 
 ### Added
