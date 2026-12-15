@@ -1,6 +1,6 @@
 # Decision: reduce enlarged art to its own size — the sprite course's import opens it
 
-**Status:** Active. Steve asked for the step on 2026-12-15. The command's name, its options and the scope fence below are proposed with the [plan](../docs/plans/2026-12-15-image-descale.md) for his review.
+**Status:** Active. Approved by Steve on 2026-12-15 with the [plan](../docs/plans/2026-12-15-image-descale.md).
 
 **Date:** 2026-12-15.
 
