@@ -28,10 +28,21 @@
 //! `spriteProfile` gives an editor what it needs to draw within the
 //! machine's limits. `encodeSprite` returns the findings when the art breaks
 //! them, and otherwise the bytes `build198x image sprite` writes.
+//!
+//! ```js
+//! import { descaleImage, DescaleOptions } from '@build198x/web';
+//! const options = new DescaleOptions();
+//! options.setSize(16, 16);
+//! const result = JSON.parse(descaleImage(rgba, 64, 64, options));
+//! options.free();
+//! ```
+//!
+//! `descaleImage` reduces art that arrives enlarged, such as a 400% export,
+//! to one pixel per art pixel, as `build198x image descale` does.
 
 use build198x_image_lint::{
-    EncodeError, Options, Pixels, SpriteOptions as EncodeOptions, encode_sprite, lint, mask_rules,
-    sprite_profile,
+    DescaleError, DescaleOptions as Descale, EncodeError, Grid, Mixed, Options, Pixels,
+    SpriteOptions as EncodeOptions, descale, encode_sprite, lint, mask_rules, sprite_profile,
 };
 use mediaspec198x::{
     PaletteModel, PixelEncoding, ShowThrough, SpriteColour, SpriteLayout, SpriteProfile,
@@ -347,6 +358,96 @@ fn profile_json(machine: &str, name: Option<&str>) -> Result<String, String> {
     ))
 }
 
+/// How to reduce enlarged art. Every setting is optional: without one, the
+/// scale is found from the pixels and a block of more than one colour is
+/// refused.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct DescaleOptions {
+    grid: Grid,
+    mixed: Mixed,
+}
+
+#[wasm_bindgen]
+impl DescaleOptions {
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The art's own size: the image must be a whole multiple of it.
+    #[wasm_bindgen(js_name = setSize)]
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        self.grid = Grid::Size { width, height };
+    }
+
+    /// Blocks this many image pixels wide and high.
+    #[wasm_bindgen(js_name = setScale)]
+    pub fn set_scale(&mut self, x: u32, y: u32) {
+        self.grid = Grid::Scale { x, y };
+    }
+
+    /// Keep a mixed block's most common colour instead of refusing the image.
+    #[wasm_bindgen(js_name = setMostCommon)]
+    pub fn set_most_common(&mut self) {
+        self.mixed = Mixed::MostCommon;
+    }
+}
+
+/// Reduces enlarged RGBA art to one pixel per art pixel and returns JSON:
+/// `width`, `height`, `scale` (`[x, y]`), `mixed_blocks` and `rgba` (an array
+/// of bytes); or, when the image can't be reduced, `refused` with its reason
+/// and data, the same as `build198x image descale --format json` prints.
+///
+/// # Errors
+///
+/// A buffer that isn't `width × height × 4` bytes, or a zero scale or size.
+#[wasm_bindgen(js_name = descaleImage)]
+pub fn descale_image(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: &DescaleOptions,
+) -> Result<String, JsError> {
+    descale_json(rgba, width, height, options).map_err(|e| JsError::new(&e.to_string()))
+}
+
+fn descale_json(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: &DescaleOptions,
+) -> Result<String, DescaleError> {
+    let options = Descale {
+        grid: options.grid,
+        mixed: options.mixed,
+    };
+    match descale(
+        Pixels {
+            width,
+            height,
+            rgba,
+        },
+        &options,
+    ) {
+        Ok(d) => {
+            let bytes: Vec<String> = d.rgba.iter().map(u8::to_string).collect();
+            Ok(format!(
+                "{{\"width\":{},\"height\":{},\"scale\":[{},{}],\"mixed_blocks\":{},\"rgba\":[{}]}}",
+                d.width,
+                d.height,
+                d.scale_x,
+                d.scale_y,
+                d.mixed_blocks,
+                bytes.join(",")
+            ))
+        }
+        Err(e @ (DescaleError::BufferLength { .. } | DescaleError::Empty)) => Err(e),
+        Err(e) => Ok(format!("{{{}}}", e.json_fields())),
+    }
+}
+
 /// A profile's axes as the JSON names `spriteProfile` gives them.
 struct AxisNames {
     pixels: String,
@@ -485,6 +586,46 @@ mod tests {
         let mut options = SpriteOptions::new();
         options.set_frame(8, 4);
         assert!(encode_json(ZX, &arrow(), 8, 8, &options).is_err());
+    }
+
+    #[test]
+    fn descaled_art_comes_back_as_bytes() {
+        // The red arrow, each pixel a 2 × 2 block.
+        let small = arrow();
+        let mut big = Vec::new();
+        for y in 0..16 {
+            for x in 0..16 {
+                let at = ((y / 2) * 8 + x / 2) * 4;
+                big.extend_from_slice(&small[at..at + 4]);
+            }
+        }
+        let mut options = DescaleOptions::new();
+        options.set_size(8, 8);
+        let json = descale_json(&big, 16, 16, &options).unwrap();
+        let bytes: Vec<String> = small.iter().map(u8::to_string).collect();
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"width":8,"height":8,"scale":[2,2],"mixed_blocks":0,"rgba":[{}]}}"#,
+                bytes.join(",")
+            )
+        );
+    }
+
+    #[test]
+    fn art_that_cannot_be_descaled_says_why() {
+        let json = descale_json(&arrow(), 8, 8, &DescaleOptions::new()).unwrap();
+        assert_eq!(json, r#"{"refused":"not-enlarged","width":8,"height":8}"#);
+        let mut options = DescaleOptions::new();
+        options.set_size(3, 3);
+        let json = descale_json(&arrow(), 8, 8, &options).unwrap();
+        assert_eq!(
+            json,
+            r#"{"refused":"not-whole","width":8,"height":8,"size":[3,3]}"#
+        );
+        assert!(descale_json(&arrow(), 8, 9, &DescaleOptions::new()).is_err());
+        options.set_scale(0, 1);
+        assert!(descale_json(&arrow(), 8, 8, &options).is_err());
     }
 
     #[test]
