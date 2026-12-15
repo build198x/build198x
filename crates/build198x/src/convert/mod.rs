@@ -128,6 +128,42 @@ pub enum ConvertError {
     /// definition; only free-palette (planar) targets keep art at its own
     /// size.
     NativeSizeNeedsFreePalette,
+    /// [`kept_palette`](pipeline::Options::kept_palette) without
+    /// [`Size::Native`](pipeline::Size::Native): fitting the art to the
+    /// screen resamples it, making colours the palette doesn't hold.
+    KeptPaletteNeedsNativeSize,
+    /// The kept palette is empty or has more entries than the mode's
+    /// planes can index.
+    KeptPaletteSize {
+        /// Entries in the kept palette.
+        entries: usize,
+        /// The most the mode allows.
+        max: usize,
+    },
+    /// A kept palette entry isn't a colour the machine can show.
+    KeptPaletteOffGamut {
+        /// The entry's index.
+        index: usize,
+        /// Its sRGB colour.
+        colour: [u8; 3],
+    },
+    /// Two kept palette entries are the same colour, so a pixel of it has
+    /// no one index.
+    KeptPaletteDuplicate {
+        /// The first entry with the colour.
+        first: usize,
+        /// The later one.
+        second: usize,
+    },
+    /// A pixel's colour isn't in the kept palette.
+    NotInKeptPalette {
+        /// The pixel's column.
+        x: u32,
+        /// The pixel's row.
+        y: u32,
+        /// Its sRGB colour.
+        colour: [u8; 3],
+    },
     /// A `format::*` bridge was called on a conversion for a different
     /// machine or mode.
     WrongTarget {
@@ -188,6 +224,38 @@ impl core::fmt::Display for ConvertError {
                 write!(
                     f,
                     "native size is only supported for free-palette (planar) targets"
+                )
+            }
+            Self::KeptPaletteNeedsNativeSize => {
+                write!(
+                    f,
+                    "a kept palette needs native size: fitting to the screen resamples the art"
+                )
+            }
+            Self::KeptPaletteSize { entries, max } => {
+                write!(
+                    f,
+                    "the kept palette has {entries} entries; the mode takes 1 to {max}"
+                )
+            }
+            Self::KeptPaletteOffGamut { index, colour } => {
+                let [r, g, b] = colour;
+                write!(
+                    f,
+                    "kept palette entry {index}, #{r:02x}{g:02x}{b:02x}, isn't a colour the machine can show"
+                )
+            }
+            Self::KeptPaletteDuplicate { first, second } => {
+                write!(
+                    f,
+                    "kept palette entries {first} and {second} are the same colour"
+                )
+            }
+            Self::NotInKeptPalette { x, y, colour } => {
+                let [r, g, b] = colour;
+                write!(
+                    f,
+                    "pixel ({x}, {y}), #{r:02x}{g:02x}{b:02x}, isn't in the kept palette"
                 )
             }
             Self::WrongTarget {

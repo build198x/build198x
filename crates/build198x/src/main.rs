@@ -71,7 +71,10 @@
 //! big-endian `$0RGB` word per colour register from COLOR00, padded with
 //! `$0000` to `2^planes` entries. Each plane row is word-aligned, MSB =
 //! leftmost pixel. The palette is sorted by red, green, blue, so black
-//! is colour 0 whenever the art uses it. `--layout planes` stores each
+//! is colour 0 whenever the art uses it; `--keep-palette` instead takes an
+//! indexed PNG's own palette, in its order, and each pixel keeps its index,
+//! so a program can rely on which register holds which colour (the palette
+//! section's `kind` is then `kept`). `--layout planes` stores each
 //! whole plane in turn;
 //! `--layout interleaved` stores one row of every plane in turn. See
 //! `decisions/demand-gate-amiga-planar.md`.
@@ -268,6 +271,8 @@ struct ImageArgs {
     exhaustive_background: bool,
     /// Fit to the screen or keep the art's own size (Amiga formats only).
     size: Size,
+    /// Take an indexed PNG's palette in its own order (`--keep-palette`).
+    keep_palette: bool,
     /// Plane order for `--format planar`; `None` for every other format.
     layout: Option<Layout>,
     output: Option<String>,
@@ -1066,6 +1071,7 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
     let mut matte_arg: Option<String> = None;
     let mut exhaustive_background = false;
     let mut size_arg: Option<String> = None;
+    let mut keep_palette = false;
     let mut layout_arg: Option<String> = None;
     let mut output: Option<String> = None;
     let mut preview: Option<String> = None;
@@ -1116,6 +1122,7 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
                 matte_arg = Some(flag_value(args, i, "--matte")?);
             }
             "--exhaustive-background" => exhaustive_background = true,
+            "--keep-palette" => keep_palette = true,
             "-o" | "--output" => {
                 i += 1;
                 output = Some(flag_value(args, i, "--output")?);
@@ -1211,6 +1218,7 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         }
     };
 
+    let strength_given = strength_arg.is_some();
     let strength = match strength_arg {
         None => 32,
         Some(s) => s
@@ -1268,6 +1276,26 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         ));
     }
 
+    // A kept palette maps each pixel to its own index, so there is nothing
+    // to resample or dither.
+    let (dither, strength) = if keep_palette {
+        if size != Size::Native {
+            return Err(
+                "--keep-palette needs --size native: fitting the art to the screen resamples it"
+                    .to_owned(),
+            );
+        }
+        if dither_arg.as_deref().is_some_and(|d| d != "none") || strength_given {
+            return Err(
+                "--keep-palette gives each pixel its own index, with no dithering: drop --dither and --dither-strength"
+                    .to_owned(),
+            );
+        }
+        (DitherMode::Bayer8, 0)
+    } else {
+        (dither, strength)
+    };
+
     let layout = match (format, layout_arg.as_deref()) {
         (Format::Planar, None | Some("planes")) => Some(Layout::Planes),
         (Format::Planar, Some("interleaved")) => Some(Layout::Interleaved),
@@ -1312,6 +1340,7 @@ fn parse_image_args(args: &[String]) -> Result<ImageParse, String> {
         matte,
         exhaustive_background,
         size,
+        keep_palette,
         layout,
         output,
         preview,
@@ -1395,8 +1424,19 @@ impl FileEntry {
 
 /// The report's top-level `palette` object.
 enum PaletteSection {
-    Named { name: String, colours: Vec<Rgb> },
-    Generated { gamut_bits: u8, colours: Vec<Rgb> },
+    Named {
+        name: String,
+        colours: Vec<Rgb>,
+    },
+    Generated {
+        gamut_bits: u8,
+        colours: Vec<Rgb>,
+    },
+    /// `--keep-palette`: the input's own palette, in its order.
+    Kept {
+        gamut_bits: u8,
+        colours: Vec<Rgb>,
+    },
 }
 
 /// A conversion's resolved palette: the interpretation name (`None` for
@@ -1600,6 +1640,17 @@ fn process_file(
             .push("animated input: first frame used".to_owned());
     }
 
+    let kept_palette = if a.keep_palette {
+        match indexed_png_palette(&bytes) {
+            Ok(p) => Some(p),
+            Err(msg) => {
+                entry.error = Some(("decode", format!("{input}: {msg}")));
+                return (entry, None);
+            }
+        }
+    } else {
+        None
+    };
     let opts = Options {
         machine: a.machine.clone(),
         mode: a.mode.clone(),
@@ -1610,6 +1661,7 @@ fn process_file(
         matte: a.matte,
         exhaustive_background: a.exhaustive_background,
         size: a.size,
+        kept_palette,
     };
     let conv = match convert(&img, &opts) {
         Ok(c) => c,
@@ -1618,7 +1670,8 @@ fn process_file(
             return (entry, None);
         }
     };
-    if conv.report.already_constrained {
+    // A kept palette is constrained art by definition: no warning.
+    if conv.report.already_constrained && !a.keep_palette {
         entry
             .warnings
             .push("input appears already constrained".to_owned());
@@ -1673,6 +1726,41 @@ fn process_file(
 
     entry.ok = true;
     (entry, palette)
+}
+
+/// The palette of an indexed PNG, in its own order, for `--keep-palette`:
+/// the PLTE chunk of a PNG whose IHDR gives colour type 3. The image has
+/// already decoded, so the chunks are whole.
+fn indexed_png_palette(bytes: &[u8]) -> Result<Vec<Rgb>, String> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const NOT_INDEXED: &str =
+        "--keep-palette needs an indexed PNG (colour type 3): its palette gives the order";
+    let mut rest = bytes.strip_prefix(SIGNATURE).ok_or(NOT_INDEXED)?;
+    let mut indexed = false;
+    while rest.len() >= 12 {
+        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        let Some(data) = rest.get(8..8 + len) else {
+            break;
+        };
+        match &rest[4..8] {
+            b"IHDR" => indexed = data.get(9) == Some(&3),
+            b"PLTE" if indexed => {
+                return Ok(data
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|&[r, g, b]| Rgb { r, g, b })
+                    .collect());
+            }
+            b"IDAT" => break,
+            _ => {}
+        }
+        let Some(next) = rest.get(12 + len..) else {
+            break;
+        };
+        rest = next;
+    }
+    Err(NOT_INDEXED.to_owned())
 }
 
 /// Encode the conversion into its native on-disk format.
@@ -1861,6 +1949,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn palette_section(a: &ImageArgs, conv: Option<ResolvedPalette>) -> PaletteSection {
     let spec = mediaspec198x::machine(&a.machine);
     match spec.map(|m| &m.palette) {
+        Some(PaletteModel::Gamut { bits_per_gun }) if a.keep_palette => PaletteSection::Kept {
+            gamut_bits: *bits_per_gun,
+            colours: conv.map(|(_, colours)| colours).unwrap_or_default(),
+        },
         Some(PaletteModel::Gamut { bits_per_gun }) => PaletteSection::Generated {
             gamut_bits: *bits_per_gun,
             colours: conv.map(|(_, colours)| colours).unwrap_or_default(),
@@ -1963,8 +2055,17 @@ fn render_report(a: &ImageArgs, palette: &PaletteSection, entries: &[FileEntry])
         PaletteSection::Generated {
             gamut_bits,
             colours,
+        }
+        | PaletteSection::Kept {
+            gamut_bits,
+            colours,
         } => {
-            s.push_str("    \"kind\": \"generated\",\n");
+            let kind = if matches!(palette, PaletteSection::Kept { .. }) {
+                "kept"
+            } else {
+                "generated"
+            };
+            s.push_str(&format!("    \"kind\": \"{kind}\",\n"));
             s.push_str(&format!("    \"gamut_bits\": {gamut_bits},\n"));
             let hex: Vec<String> = colours.iter().map(|&c| hex_colour(c)).collect();
             s.push_str(&format!("    \"colours\": {}\n", json_string_array(&hex)));
@@ -2002,6 +2103,9 @@ fn render_report(a: &ImageArgs, palette: &PaletteSection, entries: &[FileEntry])
     }
     if let Some(layout) = a.layout {
         tail.push(format!("    \"layout\": \"{}\"", layout.token()));
+    }
+    if a.keep_palette {
+        tail.push("    \"keep_palette\": true".to_owned());
     }
     s.push_str(&tail.join(",\n"));
     s.push('\n');
@@ -2304,6 +2408,8 @@ fn image_usage() -> &'static str {
      \x20 --mode <m>                 ilbm/planar only: Amiga screen mode (default lores-pal)\n\
      \x20 --size <s>                 ilbm/planar only: screen (fit to the screen, default)\n\
      \x20                            or native (keep the art's own size, no resampling)\n\
+     \x20 --keep-palette             ilbm/planar with --size native: take an indexed PNG's\n\
+     \x20                            palette in its own order; each pixel keeps its index\n\
      \x20 --layout <l>               planar only: planes (each whole plane in turn, default)\n\
      \x20                            or interleaved (one row of every plane in turn)\n\
      \x20 --palette <name>           palette interpretation (fixed-palette machines only;\n\
