@@ -1,6 +1,6 @@
 # Reduce enlarged art to its own size
 
-**Status: built, in review.** Steve asked for this step on 2026-12-15, after reviewing a guide to making pixel art with AI tools. The gate is in [`decisions/demand-gate-descale.md`](../../decisions/demand-gate-descale.md).
+**Status: done.** Steve asked for this step on 2026-12-15, after reviewing a guide to making pixel art with AI tools, and approved it with [#163](https://github.com/build198x/build198x/pull/163). The gate is in [`decisions/demand-gate-descale.md`](../../decisions/demand-gate-descale.md).
 
 The sprite course's pixel editor promises import from other editors, but it refuses any PNG that isn't the sprite's exact size. A 400% export is the usual case. This step reduces such art to one pixel per art pixel, in one function that the CLI and `@build198x/web` share.
 
