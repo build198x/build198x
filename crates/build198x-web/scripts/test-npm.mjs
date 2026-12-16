@@ -156,8 +156,8 @@ const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readF
   );
 }
 
-// A listing becomes the program its machine stores, and one that fails the
-// lint is refused with the line to look at.
+// A listing becomes the program its machine stores, with what the lint says
+// about it beside it. One that can't be stored has only the line to look at.
 {
   const build = (id, source) => JSON.parse(buildBasic(id, source, 'test', false));
   const stored = {
@@ -172,8 +172,10 @@ const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readF
       `${id} builds its stored program and a .${extension}`
     );
   }
-  const refused = build('acorn-bbc-micro', '   10 PROC train\n');
-  check(!refused.program && refused.findings[0]?.rule === 'proc-name-gap' && refused.findings[0].line === 1, 'a space after PROC is refused');
+  const gap = build('acorn-bbc-micro', '   10 PROC train\n');
+  check(gap.program && gap.findings[0]?.rule === 'proc-name-gap' && gap.findings[0].line === 1, 'a space after PROC is found, and the program still stored');
+  const refused = build('acorn-bbc-micro', 'PRINT\n');
+  check(!refused.program && refused.findings[0]?.rule === 'unreadable', 'a line with no number is refused');
 }
 
 if (cases.length === 0) {
