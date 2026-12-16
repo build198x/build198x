@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/build198x/build198x/compare/build198x-v0.6.0...build198x-v0.7.0) - 2026-12-16
+
+### Added
+
+- build BBC BASIC listings into tapes a BBC Micro loads
+
 ## [0.6.0](https://github.com/build198x/build198x/compare/build198x-v0.5.2...build198x-v0.6.0) - 2026-12-15
 
 ### Added
