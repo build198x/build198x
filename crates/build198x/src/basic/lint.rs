@@ -7,14 +7,14 @@
 //!
 //! | Rule | Machine | Catches |
 //! |---|---|---|
-//! | `listing-form` | both | a line that differs from what LIST prints for it |
+//! | `listing-form` | all | a line that differs from what LIST prints for it |
 //! | `stored-space` | Spectrum | a space the ROM stores and lists (`LET n = 1`) |
 //! | `string-var-name` | Spectrum | a string variable longer than one letter |
 //! | `keyword-var-name` | Spectrum | a variable named like a keyword (`ink`) |
 //! | `statement-keyword` | Spectrum | a statement that does not start with a command keyword (`GOTO 10`) |
 //! | `keyword-in-name` | C64 | a keyword with name letters on both sides (`SCORE`) |
 //! | `var-name-clash` | C64 | two names BASIC V2 reads as one variable |
-//! | `line-order` | both | a duplicate or descending line number |
+//! | `line-order` | all | a duplicate or descending line number |
 //!
 //! [`fix`] mends the first two by rewriting each line to its listed form. It
 //! leaves a line with a `statement-keyword` finding as written: its listed
@@ -23,6 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use format198x_acorn_bbc_micro_bas as bbc;
 use format198x_commodore_c64_bas as c64;
 use format198x_sinclair_zx_spectrum_bas as zx;
 
@@ -94,6 +95,12 @@ pub fn check(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
                 c64_line(index + 1, &lexed, &mut names, &mut findings);
             }
         }
+        Machine::AcornBbcMicro => {
+            for (index, raw) in numbered_lines(source) {
+                let lexed = bbc::lex_line(raw).map_err(|e| at_line(index, e.message))?;
+                numbers.push((index, lexed.number));
+            }
+        }
     }
     line_order(&numbers, &mut findings);
     findings.sort_by_key(|f| (f.line, f.column));
@@ -143,6 +150,11 @@ pub fn fix(machine: Machine, source: &str) -> Result<Option<String>, Error> {
                 let body: Vec<u8> = lexed.pieces.into_iter().flat_map(|p| p.bytes).collect();
                 c64::list_line(lexed.number, &body)
             }
+            Machine::AcornBbcMicro => {
+                let lexed = bbc::lex_line(raw).map_err(|e| at_line(index, e.message))?;
+                let body: Vec<u8> = lexed.pieces.into_iter().flat_map(|p| p.bytes).collect();
+                bbc::list_line(lexed.number, &body)
+            }
         };
         fixed.push_str(listed.trim_end());
         fixed.push('\n');
@@ -172,6 +184,7 @@ fn listing_form(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
     let listed = match machine {
         Machine::SinclairZxSpectrum => zx::listed_form(source)?,
         Machine::CommodoreC64 => c64::listed_form(source)?,
+        Machine::AcornBbcMicro => bbc::listed_form(source)?,
     };
     let lines: Vec<&str> = source.lines().collect();
     let mut findings: Vec<Finding> = listed
@@ -205,7 +218,7 @@ fn listing_form(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
 }
 
 /// `line-order`: walking the lines in source order, a number already seen or
-/// lower than the highest so far. Both machines store lines in number order
+/// lower than the highest so far. Every machine here stores lines in number order
 /// whatever order they are typed in, and a repeated number replaces the
 /// earlier line, so the listing would not be the program.
 fn line_order(numbers: &[(usize, u16)], findings: &mut Vec<Finding>) {

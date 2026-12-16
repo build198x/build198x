@@ -111,6 +111,35 @@ fn c64_listing_builds_a_prg_at_0801() {
 }
 
 #[test]
+fn bbc_micro_listing_builds_a_uef_tape() {
+    let dir = TempDir::new("bbc");
+    std::fs::write(dir.path().join("a.bas"), "   10 PRINT \"HELLO\"\n").expect("write listing");
+    let build = |out: &str| {
+        run_in(
+            dir.path(),
+            &[
+                "basic",
+                "a.bas",
+                "--machine",
+                "acorn-bbc-micro",
+                "-o",
+                out,
+                "--name",
+                "MY GAME",
+            ],
+        )
+    };
+    let (code, _, err) = build("a.uef");
+    assert_eq!(code, 0, "{err}");
+    let uef = std::fs::read(dir.path().join("a.uef")).expect("read uef");
+    assert!(uef.starts_with(b"UEF File!\0"));
+    assert!(uef.windows(9).any(|w| w == b"*MY_GAME\0"));
+    let (code, _, err) = build("a.tap");
+    assert_ne!(code, 0);
+    assert!(err.contains(".uef"), "{err}");
+}
+
+#[test]
 fn wrong_extension_and_bad_lines_fail_and_write_nothing() {
     let dir = TempDir::new("err");
     std::fs::write(dir.path().join("a.bas"), "  10 PRINT 1\nPRINT 2\n").expect("write listing");

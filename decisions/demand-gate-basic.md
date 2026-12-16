@@ -1,8 +1,9 @@
 # Decision: the BASIC build — Code198x's BASIC lessons book a listing-to-media verb
 
-**Status:** Active. Built 2026-09-26. The tokenisers live in Format198x as
-[`format198x-sinclair-zx-spectrum-bas`](https://github.com/format198x/format198x)
-and `format198x-commodore-c64-bas`; `build198x basic` consumes them from
+**Status:** Active. Built 2026-09-26; BBC Micro added 2026-12-16. The
+tokenisers live in Format198x as
+[`format198x-sinclair-zx-spectrum-bas`](https://github.com/format198x/format198x),
+`format198x-commodore-c64-bas` and `format198x-acorn-bbc-micro-bas`; `build198x basic` consumes them from
 crates.io.
 
 **Date:** 2026-09-26.
@@ -14,6 +15,7 @@ Build198x turns a numbered BASIC listing into the file its machine loads:
 - **ZX Spectrum:** a ROM header and data block pair in a `.tap`, auto-running
   from the program's first line unless `--no-autorun` is given.
 - **Commodore 64:** a `.prg` at `$0801`, which the tokeniser already emits.
+- **BBC Micro:** a `.uef` tape holding the file BASIC II's `SAVE` would write.
 
 `--machine` picks the machine, and the BASIC and the container follow from it.
 The design is in
@@ -34,6 +36,10 @@ Makefiles produce; no family tool did the same for BASIC:
 A Makefile now calls `build198x basic` the way the assembly Makefiles call
 asm198x. That need was present, not speculative, so the gate opens.
 
+The BBC Micro came in on the same need. Code198x agreed on 2026-12-16 to
+write BBC BASIC lessons next, loaded from tape on a Model B, and nothing in
+the family could turn a BBC listing into one.
+
 ## Why it lands here
 
 The umbrella rule in
@@ -43,7 +49,7 @@ else: that is framing. The same record separates Asm198x's fixed auto-run stub
 from authored BASIC, which it places in Build198x.
 
 A BASIC listing is authored BASIC, and nothing here is assembled. Tokenising
-the listing is conversion, the charter's asset-conversion lane. The TAP or PRG is the
+the listing is conversion, the charter's asset-conversion lane. The TAP, PRG or UEF is the
 container that conversion writes, the same way `image` writes a `.scr`. A
 one-program tape is not mastering: the rule keeps that word for composing more
 than one artifact, such as a loader, a loading screen and code. The tokenisers themselves
@@ -54,7 +60,7 @@ because Build198x is a consumer that is not their producer.
 ## Scope fence
 
 **In:** stock-ROM tokenisation; a self-starting Spectrum TAP; a C64 PRG at
-`$0801`; lint, which runs before every build so a Makefile cannot build a
+`$0801`; a BBC Micro UEF tape; lint, which runs before every build so a Makefile cannot build a
 listing that fails it.
 
 **Out until their own need arrives:** TZX, disk images, 128K-only keywords,

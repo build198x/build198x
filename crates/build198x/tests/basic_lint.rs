@@ -8,6 +8,7 @@ use build198x::basic::{
 
 const ZX: Machine = Machine::SinclairZxSpectrum;
 const C64: Machine = Machine::CommodoreC64;
+const BBC: Machine = Machine::AcornBbcMicro;
 
 fn rules(m: Machine, src: &str) -> Vec<(usize, &'static str)> {
     check(m, src)
@@ -242,4 +243,23 @@ fn unreadable_lines_are_errors_naming_the_line() {
     assert_eq!(err.line, 2);
     let err = check(C64, "10 END\n20 PRINT \"\u{e9}\"\n").expect_err("not ASCII");
     assert_eq!(err.line, 2);
+}
+
+#[test]
+fn bbc_listings_follow_list() {
+    // LIST pads the number to five columns and spells out abbreviations.
+    assert_eq!(
+        rules(BBC, "10 P.\"HI\"\n20 GOTO 10\n"),
+        vec![(1, "listing-form"), (2, "listing-form")]
+    );
+    let fixed = fix(BBC, "10 P.\"HI\"\n\n20 G.10\n")
+        .expect("lexes")
+        .expect("changes");
+    assert_eq!(fixed, "   10 PRINT\"HI\"\n   20 GOTO10\n");
+    assert_eq!(fix(BBC, &fixed).expect("lexes"), None);
+    assert!(rules(BBC, &fixed).is_empty());
+    assert_eq!(
+        rules(BBC, "   20 CLS\n   10 CLS\n"),
+        vec![(2, "line-order")]
+    );
 }
