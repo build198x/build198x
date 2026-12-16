@@ -3,8 +3,9 @@
 Build198x in the browser. It holds the image lint, which reports where an
 image breaks what a retro machine can show, the sprite encoder, which
 turns art that passes into the bytes a program draws, and `descaleImage`,
-which reduces enlarged art to its own size. It's the same Rust as
-`build198x image lint`, `image sprite` and `image descale`, compiled to WebAssembly,
+which reduces enlarged art to its own size. It also builds BASIC listings. It's
+the same Rust as `build198x image lint`, `image sprite`, `image descale` and
+`basic`, compiled to WebAssembly,
 so the page and the command line can't disagree. Code198x's sprite course
 checks and converts learners' art with it.
 
@@ -110,6 +111,34 @@ an editor that knows the sprite's size should set it. `setMostCommon()` keeps a
 mixed block's most common colour, never an average, instead of refusing the
 image. `descaleImage` throws for a bad buffer or a zero size or scale.
 
+## BASIC listings
+
+```js
+import init, { buildBasic } from '@build198x/web';
+
+await init();
+const built = JSON.parse(buildBasic('acorn-bbc-micro', listing, 'train', false));
+```
+
+`buildBasic(machine, source, name, autorun)` does what `build198x basic` does.
+The machine is `acorn-bbc-micro`, `commodore-c64` or `sinclair-zx-spectrum`.
+`name` is the tape's file name, and `autorun` makes a Spectrum tape run once
+loaded. A listing that passes the lint gives:
+
+| Key | Holds |
+|---|---|
+| `findings` | an empty array |
+| `program` | the bytes the machine's BASIC stores |
+| `file` | the bytes the machine loads, as a `.uef`, `.prg` or `.tap` |
+| `extension` | which of those it is |
+| `lines` | how many numbered lines it has |
+| `autorun` | the line it runs from, or `null` |
+
+Otherwise the result has only `findings`. Each has a `line` (0 when it isn't
+about one line), a `column` (or `null`), a `rule` and a `message`. The rules are the ones `build198x basic
+lint` lists, and `unreadable` for a line that can't be turned into BASIC.
+`buildBasic` throws for a machine with no BASIC here.
+
 ## The Spectrum's rules
 
 - Every 8 × 8 cell holds one ink and one paper, both from the same BRIGHT
@@ -123,7 +152,7 @@ image. `descaleImage` throws for a bad buffer or a zero size or scale.
   each needs black under it. Mask beyond the shape, such as an outline, is
   allowed.
 
-Only the ZX Spectrum is supported so far.
+The image tools support only the ZX Spectrum so far.
 
 Source: [build198x/build198x](https://github.com/build198x/build198x),
 `crates/build198x-web`. Licence: GPL-2.0-or-later.

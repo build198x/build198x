@@ -4,8 +4,8 @@
 // crates/build198x/tests/image_lint_cli.rs. It then encodes the jar sprite
 // and checks the bytes equal the goldens `build198x image sprite` is held to
 // in crates/build198x/tests/image_sprite_cli.rs, and reduces the enlarged
-// jar fixtures as crates/build198x/tests/image_descale_cli.rs does. Run
-// scripts/build-npm.sh first.
+// jar fixtures as crates/build198x/tests/image_descale_cli.rs does. Last, it
+// builds a BASIC listing for each machine. Run scripts/build-npm.sh first.
 //
 //   node crates/build198x-web/scripts/test-npm.mjs
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ const fixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image
 const descaleFixtures = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'image-descale');
 const goldens = join(here, '..', '..', 'build198x', 'tests', 'fixtures', 'golden', 'image-sprite', 'sinclair-zx-spectrum');
 
-const { default: init, lintImage, LintOptions, encodeSprite, spriteProfile, SpriteOptions, descaleImage, DescaleOptions } = await import(
+const { default: init, lintImage, LintOptions, encodeSprite, spriteProfile, SpriteOptions, descaleImage, DescaleOptions, buildBasic } = await import(
   join(pkg, 'build198x_web.js')
 );
 await init({ module_or_path: readFileSync(join(pkg, 'build198x_web_bg.wasm')) });
@@ -154,6 +154,26 @@ const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readF
     kept.mixed_blocks === 3 && JSON.stringify(kept.rgba) === JSON.stringify([...art.rgba]),
     'reference-4x-noisy.png with the most common colour descales to reference.png'
   );
+}
+
+// A listing becomes the program its machine stores, and one that fails the
+// lint is refused with the line to look at.
+{
+  const build = (id, source) => JSON.parse(buildBasic(id, source, 'test', false));
+  const stored = {
+    'acorn-bbc-micro': ['   10 END\n', [13, 0, 10, 6, 32, 224, 13, 255], 'uef'],
+    'commodore-c64': ['10 END\n', [7, 8, 10, 0, 128, 0, 0, 0], 'prg'],
+    'sinclair-zx-spectrum': ['  10 STOP\n', [0, 10, 2, 0, 226, 13], 'tap'],
+  };
+  for (const [id, [source, program, extension]] of Object.entries(stored)) {
+    const built = build(id, source);
+    check(
+      JSON.stringify(built.program) === JSON.stringify(program) && built.extension === extension && built.file.length > program.length,
+      `${id} builds its stored program and a .${extension}`
+    );
+  }
+  const refused = build('acorn-bbc-micro', '   10 PROC train\n');
+  check(!refused.program && refused.findings[0]?.rule === 'proc-name-gap' && refused.findings[0].line === 1, 'a space after PROC is refused');
 }
 
 if (cases.length === 0) {

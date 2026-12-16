@@ -78,8 +78,11 @@ pub struct Built {
     pub bytes: Vec<u8>,
     /// Numbered lines in the listing (blank lines are not counted).
     pub lines: usize,
-    /// The tokenised program's length, without any container framing (the
-    /// C64 load address, the TAP or UEF header and block framing).
+    /// The program as the machine's BASIC stores it, without any container
+    /// framing (the C64 load address, the TAP or UEF header and block
+    /// framing).
+    pub program: Vec<u8>,
+    /// The length of `program`.
     pub program_length: usize,
     /// The line the program runs from when loaded, or `None` when it does not
     /// run by itself.
@@ -198,21 +201,24 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
             let start = if autorun { first } else { NO_AUTORUN };
             let bytes = encode(&[
                 Header::new(HeaderKind::Program, &tape_name(name), length, start, length).block(),
-                TapBlock::data(program.bytes),
+                TapBlock::data(program.bytes.clone()),
             ]);
             Ok(Built {
                 bytes,
                 lines,
+                program: program.bytes,
                 program_length: usize::from(length),
                 autorun: autorun.then_some(first),
             })
         }
         Machine::CommodoreC64 => {
             let program = format198x_commodore_c64_bas::tokenise(source)?;
-            let program_length = program.bytes.len().saturating_sub(2);
+            let stored = program.bytes.get(2..).unwrap_or_default().to_vec();
+            let program_length = stored.len();
             Ok(Built {
                 bytes: program.bytes,
                 lines,
+                program: stored,
                 program_length,
                 autorun: None,
             })
@@ -225,7 +231,7 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
                 load_address: BBC_LOAD,
                 execution_address: BBC_EXECUTION,
                 locked: false,
-                data: program.bytes,
+                data: program.bytes.clone(),
             };
             let mut tape = Uef::new(10, 0);
             tape.chunks = file
@@ -234,6 +240,7 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
             Ok(Built {
                 bytes: tape.encode().map_err(|e| Error::build(e.to_string()))?,
                 lines,
+                program: program.bytes,
                 program_length,
                 // The player types CHAIN "": a BBC tape cannot start itself.
                 autorun: None,
