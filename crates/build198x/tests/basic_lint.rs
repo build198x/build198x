@@ -263,3 +263,26 @@ fn bbc_listings_follow_list() {
         vec![(2, "line-order")]
     );
 }
+
+#[test]
+fn bbc_proc_and_fn_names_join_straight_on() {
+    for gap in [
+        "   10 PROC train\n",
+        "   10 DEF PROC train\n",
+        "   10 PRINT FN two\n",
+    ] {
+        assert_eq!(rules(BBC, gap), vec![(1, "proc-name-gap")], "{gap}");
+    }
+    // The gap after DEF, and one before the brackets, are both allowed.
+    for fine in [
+        "   10 DEF PROCtrain\n",
+        "   10 DEFPROCtrain\n",
+        "   10 PROCcarriage (4)\n",
+        "   10 REM PROC train\n",
+        "   10 PRINT \"PROC train\"\n",
+    ] {
+        assert!(rules(BBC, fine).is_empty(), "{fine}");
+    }
+    let found = check(BBC, "   10 PROC train\n").expect("lexes");
+    assert_eq!(found[0].column, 11);
+}

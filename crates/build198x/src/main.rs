@@ -4358,6 +4358,7 @@ fn basic_lint_usage() -> String {
          \x20 statement-keyword a statement not starting with a keyword (Spectrum)\n\
          \x20 keyword-in-name   a keyword with name letters on both sides (C64)\n\
          \x20 var-name-clash    names sharing their first two characters (C64)\n\
+         \x20 proc-name-gap     a space between PROC or FN and its name (BBC Micro)\n\
          \x20 line-order        a duplicate or descending line number (all)\n\n\
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\

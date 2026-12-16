@@ -14,6 +14,7 @@
 //! | `statement-keyword` | Spectrum | a statement that does not start with a command keyword (`GOTO 10`) |
 //! | `keyword-in-name` | C64 | a keyword with name letters on both sides (`SCORE`) |
 //! | `var-name-clash` | C64 | two names BASIC V2 reads as one variable |
+//! | `proc-name-gap` | BBC Micro | a space between PROC or FN and its name (`PROC train`) |
 //! | `line-order` | all | a duplicate or descending line number |
 //!
 //! [`fix`] mends the first two by rewriting each line to its listed form. It
@@ -59,6 +60,10 @@ const ZX_FIRST_COMMAND: u8 = 0xCE;
 const C64_DATA: u8 = 0x83;
 const C64_FN: u8 = 0xA5;
 
+/// BBC BASIC's PROC and FN tokens.
+const BBC_PROC: u8 = 0xF2;
+const BBC_FN: u8 = 0xA4;
+
 /// The rules `fix` mends by rewriting a line to its listed form.
 const SPACING_RULES: [&str; 2] = ["listing-form", "stored-space"];
 
@@ -99,6 +104,7 @@ pub fn check(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
             for (index, raw) in numbered_lines(source) {
                 let lexed = bbc::lex_line(raw).map_err(|e| at_line(index, e.message))?;
                 numbers.push((index, lexed.number));
+                bbc_name_gap(index + 1, &lexed, &mut findings);
             }
         }
     }
@@ -384,6 +390,36 @@ fn zx_line(line: usize, lexed: &zx::LexLine, findings: &mut Vec<Finding>) {
             zx::PieceKind::Keyword(token) => last_keyword = Some(token),
             _ => last_keyword = None,
         }
+    }
+}
+
+// --- BBC Micro --------------------------------------------------------------
+
+/// `proc-name-gap`: PROC or FN with a space after it. BASIC II takes the name
+/// from the very next character, so a call reports `Bad call`. A definition
+/// is stored without complaint, and the fault shows up only when the closed-up
+/// call reports `No such FN/PROC`. Seen on the Model B's own ROM.
+fn bbc_name_gap(line: usize, lexed: &bbc::LexLine, findings: &mut Vec<Finding>) {
+    for pair in lexed.pieces.windows(2) {
+        let [keyword, gap] = pair else { continue };
+        if !matches!(keyword.kind, bbc::PieceKind::Keyword(BBC_PROC | BBC_FN))
+            || gap.kind != bbc::PieceKind::Space
+        {
+            continue;
+        }
+        let word = if keyword.kind == bbc::PieceKind::Keyword(BBC_PROC) {
+            "PROC"
+        } else {
+            "FN"
+        };
+        findings.push(Finding {
+            line,
+            column: lexed.body_column + gap.column + 1,
+            rule: "proc-name-gap",
+            message: format!(
+                "a space after {word}; the name must join straight on (`{word}name`), or the machine reports Bad call"
+            ),
+        });
     }
 }
 

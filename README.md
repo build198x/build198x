@@ -156,6 +156,7 @@ reports each finding as `file:line:column: rule: message`:
 | `statement-keyword` | Spectrum | a statement that does not start with a command keyword, such as C64-style `GOTO 10` or `x=1` (the Spectrum needs `GO TO` and `LET`). The ROM's editor refuses the line and a tape built from it stops with C Nonsense in BASIC. A statement starts at the start of the line, after a `:` outside strings and `REM`, and after `THEN`; an empty statement (`::`, a trailing `:`) is fine |
 | `keyword-in-name` | C64 | a keyword with name letters on both sides (`SCORE` holds `OR`), which BASIC V2 turns into a token, so it is not one variable. One-sided contact (`FORI`, `PRINTA`) is ordinary unspaced BASIC V2 and is not flagged |
 | `var-name-clash` | C64 | variables that share their first two characters and type (`SCORE`, `SCALE`), which BASIC V2 treats as one |
+| `proc-name-gap` | BBC Micro | a space between `PROC` or `FN` and its name (`PROC train`). BASIC II reports `Bad call`, or stores a definition that can't be found |
 | `line-order` | all | duplicate or descending line numbers |
 
 `lint --fix` rewrites each listing to its listed form in place — mending
