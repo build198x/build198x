@@ -1,5 +1,5 @@
-//! Build198x in the browser: the image lint and the sprite encoder, through
-//! `wasm-bindgen`.
+//! Build198x in the browser: the image lint, the sprite encoder and the BASIC
+//! builder, through `wasm-bindgen`.
 //!
 //! ```js
 //! import init, { lintImage, LintOptions } from '@build198x/web';
@@ -39,7 +39,16 @@
 //!
 //! `descaleImage` reduces art that arrives enlarged, such as a 400% export,
 //! to one pixel per art pixel, as `build198x image descale` does.
+//!
+//! ```js
+//! import { buildBasic } from '@build198x/web';
+//! const built = JSON.parse(buildBasic('acorn-bbc-micro', listing, 'train', false));
+//! ```
+//!
+//! `buildBasic` turns a BASIC listing into the program the machine stores and
+//! the file it loads, after the same lint `build198x basic` runs.
 
+use build198x::basic::{self, Machine};
 use build198x_image_lint::{
     DescaleError, DescaleOptions as Descale, EncodeError, Grid, Mixed, Options, Pixels,
     SpriteOptions as EncodeOptions, descale, encode_sprite, lint, mask_rules, sprite_profile,
@@ -485,9 +494,142 @@ fn axis_names(profile: &SpriteProfile) -> Option<AxisNames> {
     })
 }
 
+/// Builds a BASIC listing for `machine`, as `build198x basic` does, and returns
+/// JSON.
+///
+/// A listing that passes the lint gives `program` (the bytes the machine's
+/// BASIC stores), `file` (what it loads, in the format `extension` names),
+/// `lines` and `autorun` (a line number or `null`), with `findings` empty.
+/// Otherwise only `findings` is there. A line the tokeniser can't read is a
+/// finding too, with the rule `unreadable`.
+///
+/// # Errors
+///
+/// A machine Build198x has no BASIC for.
+#[wasm_bindgen(js_name = buildBasic)]
+pub fn build_basic(
+    machine: &str,
+    source: &str,
+    name: &str,
+    autorun: bool,
+) -> Result<String, JsError> {
+    basic_json(machine, source, name, autorun).map_err(|e| JsError::new(&e))
+}
+
+fn basic_json(machine: &str, source: &str, name: &str, autorun: bool) -> Result<String, String> {
+    let target = Machine::from_id(machine)
+        .ok_or_else(|| format!("Build198x doesn't build BASIC for `{machine}`"))?;
+    let finding = |line: usize, column: Option<usize>, rule: &str, message: &str| {
+        format!(
+            "{{\"line\":{line},\"column\":{},\"rule\":{},\"message\":{}}}",
+            column.map_or_else(|| "null".to_owned(), |c| c.to_string()),
+            json_string(rule),
+            json_string(message)
+        )
+    };
+    let refused = |findings: &[String]| format!("{{\"findings\":[{}]}}", findings.join(","));
+    let unreadable = |e: &basic::Error| refused(&[finding(e.line, None, "unreadable", &e.message)]);
+
+    match basic::lint::check(target, source) {
+        Ok(found) if found.is_empty() => {}
+        Ok(found) => {
+            let found: Vec<String> = found
+                .iter()
+                .map(|f| finding(f.line, Some(f.column), f.rule, &f.message))
+                .collect();
+            return Ok(refused(&found));
+        }
+        Err(e) => return Ok(unreadable(&e)),
+    }
+    let built = match basic::build(target, source, name, autorun) {
+        Ok(built) => built,
+        Err(e) => return Ok(unreadable(&e)),
+    };
+    let bytes = |b: &[u8]| {
+        let list: Vec<String> = b.iter().map(u8::to_string).collect();
+        format!("[{}]", list.join(","))
+    };
+    Ok(format!(
+        "{{\"findings\":[],\"program\":{},\"file\":{},\"extension\":\"{}\",\"lines\":{},\"autorun\":{}}}",
+        bytes(&built.program),
+        bytes(&built.bytes),
+        target.extension(),
+        built.lines,
+        built
+            .autorun
+            .map_or_else(|| "null".to_owned(), |line| line.to_string()),
+    ))
+}
+
+/// `text` as a JSON string, quotation marks included.
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_becomes_its_stored_program_and_its_file() {
+        let json = basic_json("commodore-c64", "10 END\n", "t", false).unwrap();
+        assert_eq!(
+            json,
+            r#"{"findings":[],"program":[7,8,10,0,128,0,0,0],"file":[1,8,7,8,10,0,128,0,0,0],"extension":"prg","lines":1,"autorun":null}"#
+        );
+        let spectrum = basic_json("sinclair-zx-spectrum", "  10 STOP\n", "t", true).unwrap();
+        assert!(spectrum.ends_with(r#""extension":"tap","lines":1,"autorun":10}"#));
+        let bbc = basic_json("acorn-bbc-micro", "   10 END\n", "t", false).unwrap();
+        assert!(
+            bbc.starts_with(
+                r#"{"findings":[],"program":[13,0,10,6,32,224,13,255],"file":[85,69,70"#
+            ),
+            "{bbc}"
+        );
+    }
+
+    #[test]
+    fn a_listing_that_fails_the_lint_gives_findings_and_no_program() {
+        let json = basic_json("acorn-bbc-micro", "   10 PROC train\n", "t", false).unwrap();
+        assert!(
+            json.starts_with(r#"{"findings":[{"line":1,"column":11,"rule":"proc-name-gap","#),
+            "{json}"
+        );
+        assert!(!json.contains("program"));
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_read_is_a_finding_with_its_line() {
+        let json = basic_json("acorn-bbc-micro", "   10 CLS\nPRINT\n", "t", false).unwrap();
+        assert!(
+            json.starts_with(r#"{"findings":[{"line":2,"column":null,"rule":"unreadable","#),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_machine_is_an_error() {
+        assert!(basic_json("acorn-atom", "10 END\n", "t", false).is_err());
+    }
+
+    #[test]
+    fn json_strings_escape_what_json_needs_escaped() {
+        assert_eq!(
+            json_string("a\"b\\c\n\u{e9}"),
+            "\"a\\\"b\\\\c\\u000a\u{e9}\""
+        );
+    }
 
     const ZX: &str = "sinclair-zx-spectrum";
 

@@ -40,6 +40,11 @@ The BBC Micro came in on the same need. Code198x agreed on 2026-12-16 to
 write BBC BASIC lessons next, loaded from tape on a Model B, and nothing in
 the family could turn a BBC listing into one.
 
+The browser package `@build198x/web` gained `buildBasic` on the same day.
+Code198x's courses check a learner's program in the page, so the page has to
+turn an edited listing into a program itself. It is the same lint and builder,
+so the page and the command line give the same answer.
+
 ## Why it lands here
 
 The umbrella rule in
