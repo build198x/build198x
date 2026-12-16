@@ -497,11 +497,14 @@ fn axis_names(profile: &SpriteProfile) -> Option<AxisNames> {
 /// Builds a BASIC listing for `machine`, as `build198x basic` does, and returns
 /// JSON.
 ///
-/// A listing that passes the lint gives `program` (the bytes the machine's
-/// BASIC stores), `file` (what it loads, in the format `extension` names),
-/// `lines` and `autorun` (a line number or `null`), with `findings` empty.
-/// Otherwise only `findings` is there. A line the tokeniser can't read is a
-/// finding too, with the rule `unreadable`.
+/// A listing the machine's BASIC can store gives `program` (the bytes BASIC
+/// stores), `file` (what it loads, in the format `extension` names), `lines`
+/// and `autorun` (a line number or `null`). `findings` is what the lint says
+/// about it, and is empty when it passes. The command refuses to build a
+/// listing with findings; a page has a learner's typing, where the machine
+/// wouldn't mind a line number that isn't lined up, so it gets both and
+/// decides. Only `findings` is there when the listing can't be stored, with
+/// the rule `unreadable` for the line at fault.
 ///
 /// # Errors
 ///
@@ -527,20 +530,20 @@ fn basic_json(machine: &str, source: &str, name: &str, autorun: bool) -> Result<
             json_string(message)
         )
     };
-    let refused = |findings: &[String]| format!("{{\"findings\":[{}]}}", findings.join(","));
-    let unreadable = |e: &basic::Error| refused(&[finding(e.line, None, "unreadable", &e.message)]);
+    let unreadable = |e: &basic::Error| {
+        format!(
+            "{{\"findings\":[{}]}}",
+            finding(e.line, None, "unreadable", &e.message)
+        )
+    };
 
-    match basic::lint::check(target, source) {
-        Ok(found) if found.is_empty() => {}
-        Ok(found) => {
-            let found: Vec<String> = found
-                .iter()
-                .map(|f| finding(f.line, Some(f.column), f.rule, &f.message))
-                .collect();
-            return Ok(refused(&found));
-        }
+    let findings: Vec<String> = match basic::lint::check(target, source) {
+        Ok(found) => found
+            .iter()
+            .map(|f| finding(f.line, Some(f.column), f.rule, &f.message))
+            .collect(),
         Err(e) => return Ok(unreadable(&e)),
-    }
+    };
     let built = match basic::build(target, source, name, autorun) {
         Ok(built) => built,
         Err(e) => return Ok(unreadable(&e)),
@@ -550,7 +553,8 @@ fn basic_json(machine: &str, source: &str, name: &str, autorun: bool) -> Result<
         format!("[{}]", list.join(","))
     };
     Ok(format!(
-        "{{\"findings\":[],\"program\":{},\"file\":{},\"extension\":\"{}\",\"lines\":{},\"autorun\":{}}}",
+        "{{\"findings\":[{}],\"program\":{},\"file\":{},\"extension\":\"{}\",\"lines\":{},\"autorun\":{}}}",
+        findings.join(","),
         bytes(&built.program),
         bytes(&built.bytes),
         target.extension(),
@@ -600,13 +604,31 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_that_fails_the_lint_gives_findings_and_no_program() {
+    fn a_listing_with_findings_still_gives_the_program_the_machine_would_store() {
         let json = basic_json("acorn-bbc-micro", "   10 PROC train\n", "t", false).unwrap();
         assert!(
             json.starts_with(r#"{"findings":[{"line":1,"column":11,"rule":"proc-name-gap","#),
             "{json}"
         );
-        assert!(!json.contains("program"));
+        // The space is in there: BASIC stores the fault and only trips when it runs.
+        assert!(
+            json.contains(r#""program":[13,0,10,12,32,242,32,"#),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_listing_typed_untidily_gives_the_program_its_tidy_form_does() {
+        let program = |source: &str| {
+            let json = basic_json("acorn-bbc-micro", source, "t", false).unwrap();
+            json.split(r#""program":"#)
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .map(str::to_owned)
+                .expect("a program")
+        };
+        let tidy = program("   10 CLS\n   15 PRINT\n   20 END\n");
+        assert_eq!(program("10 CLS\n\n20 END\n15 P.\n"), tidy);
     }
 
     #[test]
@@ -616,6 +638,7 @@ mod tests {
             json.starts_with(r#"{"findings":[{"line":2,"column":null,"rule":"unreadable","#),
             "{json}"
         );
+        assert!(!json.contains("program"));
     }
 
     #[test]

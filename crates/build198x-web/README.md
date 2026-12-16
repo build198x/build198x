@@ -123,20 +123,25 @@ const built = JSON.parse(buildBasic('acorn-bbc-micro', listing, 'train', false))
 `buildBasic(machine, source, name, autorun)` does what `build198x basic` does.
 The machine is `acorn-bbc-micro`, `commodore-c64` or `sinclair-zx-spectrum`.
 `name` is the tape's file name, and `autorun` makes a Spectrum tape run once
-loaded. A listing that passes the lint gives:
+loaded. A listing the machine's BASIC can store gives:
 
 | Key | Holds |
 |---|---|
-| `findings` | an empty array |
+| `findings` | what the lint says about it, empty when it passes |
 | `program` | the bytes the machine's BASIC stores |
 | `file` | the bytes the machine loads, as a `.uef`, `.prg` or `.tap` |
 | `extension` | which of those it is |
 | `lines` | how many numbered lines it has |
 | `autorun` | the line it runs from, or `null` |
 
-Otherwise the result has only `findings`. Each has a `line` (0 when it isn't
-about one line), a `column` (or `null`), a `rule` and a `message`. The rules are the ones `build198x basic
-lint` lists, and `unreadable` for a line that can't be turned into BASIC.
+The command won't build a listing that has findings. A page has a learner's
+typing, so it gets both and decides: BASIC doesn't mind a line number that
+isn't lined up (`listing-form`) or lines typed out of order (`line-order`).
+
+Each finding has a `line` (0 when it isn't about one line), a `column` (or
+`null`), a `rule` and a `message`. The rules are the ones `build198x basic
+lint` lists. A line that can't be turned into BASIC is `unreadable`, and then
+the result has only `findings`.
 `buildBasic` throws for a machine with no BASIC here.
 
 ## The Spectrum's rules
