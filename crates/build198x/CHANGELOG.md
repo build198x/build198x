@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- build BBC BASIC listings into tapes a BBC Micro loads
+- build BBC BASIC listings into tapes a BBC Micro loads:
+  `build198x basic hello.bas --machine acorn-bbc-micro -o hello.uef`, then
+  `CHAIN ""` on the machine. `basic lint` checks BBC listings too. It follows
+  BASIC II on a Model B.
 
 ## [0.6.0](https://github.com/build198x/build198x/compare/build198x-v0.5.2...build198x-v0.6.0) - 2026-12-15
 
