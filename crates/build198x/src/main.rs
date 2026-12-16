@@ -4008,7 +4008,8 @@ fn tape_command(args: &[String]) -> ExitCode {
 
 /// `build198x basic <in.bas> --machine <id> -o <out> [--name <name>]
 /// [--no-autorun] [--format text|json]` — tokenise a listing and write the
-/// file its machine loads (`.tap` for the Spectrum, `.prg` for the C64).
+/// file its machine loads (`.tap` for the Spectrum, `.prg` for the C64, `.uef` for
+/// the BBC Micro).
 ///
 /// The output is written atomically but without a clobber check: a Makefile
 /// rebuilds its outputs in place. Nothing is written when the listing fails
@@ -4041,7 +4042,7 @@ fn basic_command(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum or commodore-c64)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64 or acorn-bbc-micro)"
                             ));
                         }
                     },
@@ -4213,7 +4214,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_lint_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum or commodore-c64)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64 or acorn-bbc-micro)"
                             ));
                         }
                     },
@@ -4350,16 +4351,17 @@ fn basic_lint_usage() -> String {
          usage:\n\
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix] [--format text|json]\n\n\
          Prints path:line:column: rule: message for each finding. The rules:\n\
-         \x20 listing-form      a line that differs from what LIST prints (both)\n\
+         \x20 listing-form      a line that differs from what LIST prints (all)\n\
          \x20 stored-space      a space the ROM stores and lists (Spectrum)\n\
          \x20 string-var-name   a string variable longer than one letter (Spectrum)\n\
          \x20 keyword-var-name  a variable named like a keyword (Spectrum)\n\
          \x20 statement-keyword a statement not starting with a keyword (Spectrum)\n\
          \x20 keyword-in-name   a keyword with name letters on both sides (C64)\n\
          \x20 var-name-clash    names sharing their first two characters (C64)\n\
-         \x20 line-order        a duplicate or descending line number (both)\n\n\
+         \x20 line-order        a duplicate or descending line number (all)\n\n\
          options:\n\
-         \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 (required)\n\
+         \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
+         \x20                        acorn-bbc-micro (required)\n\
          \x20 --fix                  rewrite each listing to its listed form (mends\n\
          \x20                        listing-form and stored-space), then report\n\
          \x20                        what remains; unchanged files are not touched\n\
@@ -4431,11 +4433,13 @@ fn basic_usage() -> String {
          as the machine's LIST shows it. It must pass `basic lint` before it is\n\
          built. Errors name the source line (in.bas:12: ...) and write nothing.\n\n\
          options:\n\
-         \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 (required)\n\
+         \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
+         \x20                        acorn-bbc-micro (required)\n\
          \x20 -o, --output <path>    the file to write (required): .tap for the\n\
-         \x20                        Spectrum, .prg for the C64 (a PRG at $0801)\n\
-         \x20 --name <name>          tape header name (Spectrum; default: the -o\n\
-         \x20                        file stem, cut to 10 characters)\n\
+         \x20                        Spectrum, .prg for the C64 (a PRG at $0801),\n\
+         \x20                        .uef for the BBC Micro\n\
+         \x20 --name <name>          tape header name (Spectrum, BBC Micro; default:\n\
+         \x20                        the -o file stem, cut to 10 characters)\n\
          \x20 --no-autorun           write a tape that loads without running\n\
          \x20                        (Spectrum; default: run from the first line)\n\
          \x20 --force                replace an existing output (refused without it)\n\

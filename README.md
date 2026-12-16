@@ -28,7 +28,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`adf`** — creates, masters, verifies, and inspects Commodore Amiga ADF floppy images. `master` (and the shorthand form shown above) packages one hunk executable into a bootable disk; `create` authors a general OFS or FFS volume from files and directories. `verify` performs a deep structural and checksum check, while `info` reports the filesystem and directory contents. The command delegates the disk layout to the standalone [`format198x-commodore-amiga-adf`](https://crates.io/crates/format198x-commodore-amiga-adf) library owned by Format198x; Build198x owns the mastering workflow and CLI.
 
-**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, or a Commodore 64 `.prg` at `$0801`. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
+**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, or a BBC Micro `.uef` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
 **`tape`** — masters a loader, a loading screen and a program onto one tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). A program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
@@ -108,14 +108,22 @@ build198x-adf manifest data.adf
 ```sh
 build198x basic hello.bas --machine sinclair-zx-spectrum -o hello.tap
 build198x basic hello.bas --machine commodore-c64 -o hello.prg
+build198x basic hello.bas --machine acorn-bbc-micro -o hello.uef
 build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 ```
 
-`--machine` picks the machine (`sinclair-zx-spectrum` or `commodore-c64`); the
+`--machine` picks the machine (`sinclair-zx-spectrum`, `commodore-c64` or
+`acorn-bbc-micro`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
-Spectrum, a `.prg` at `$0801` for the C64. An existing output is replaced
+Spectrum, a `.prg` at `$0801` for the C64, a `.uef` tape for the BBC Micro
+(BASIC II on a Model B). An existing output is replaced
 only with `--force`; a Makefile rule can start with `rm -f $@` instead.
+
+A BBC Micro tape holds the same file BASIC's own `SAVE` would write. It can't
+start itself: load and run it with `CHAIN ""`. `--name` sets the name on a
+Spectrum or BBC Micro tape. The BBC Micro can't find a name with a space in
+it, so spaces become `_`.
 
 **The listed form.** A source file is written exactly as the machine's own
 `LIST` command would display it, line by line. That is the binding rule (see
@@ -141,14 +149,14 @@ reports each finding as `file:line:column: rule: message`:
 
 | Rule | Machine | Catches |
 |---|---|---|
-| `listing-form` | both | a line that differs from its listed form (including a blank line — `LIST` never shows one); `--fix` rewrites it |
+| `listing-form` | all | a line that differs from its listed form (including a blank line — `LIST` never shows one); `--fix` rewrites it |
 | `stored-space` | Spectrum | a space outside strings and `REM` that the ROM stores and lists, such as `LET n = n + 1`; `--fix` removes it. A space inside a numeric variable name (`my score`), which the ROM allows and ignores, is left alone |
 | `string-var-name` | Spectrum | string variables longer than one letter (`name$`), which the ROM rejects |
 | `keyword-var-name` | Spectrum | a variable named like a keyword (`ink`), which the tokeniser can turn into a token |
 | `statement-keyword` | Spectrum | a statement that does not start with a command keyword, such as C64-style `GOTO 10` or `x=1` (the Spectrum needs `GO TO` and `LET`). The ROM's editor refuses the line and a tape built from it stops with C Nonsense in BASIC. A statement starts at the start of the line, after a `:` outside strings and `REM`, and after `THEN`; an empty statement (`::`, a trailing `:`) is fine |
 | `keyword-in-name` | C64 | a keyword with name letters on both sides (`SCORE` holds `OR`), which BASIC V2 turns into a token, so it is not one variable. One-sided contact (`FORI`, `PRINTA`) is ordinary unspaced BASIC V2 and is not flagged |
 | `var-name-clash` | C64 | variables that share their first two characters and type (`SCORE`, `SCALE`), which BASIC V2 treats as one |
-| `line-order` | both | duplicate or descending line numbers |
+| `line-order` | all | duplicate or descending line numbers |
 
 `lint --fix` rewrites each listing to its listed form in place — mending
 `listing-form` and `stored-space`, and dropping any blank line — then reports

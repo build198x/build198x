@@ -4,6 +4,7 @@
 //! - **ZX Spectrum:** a ROM header and data block pair (TAP), auto-running
 //!   from the program's first line unless asked not to.
 //! - **Commodore 64:** a PRG at `$0801`, which the tokeniser already emits.
+//! - **BBC Micro:** a UEF tape holding the file BASIC's own SAVE would write.
 //!
 //! The tokenisers are the Format198x dialect crates; this module only picks
 //! the dialect and the container for a machine. [`Machine`] is the one list
@@ -11,11 +12,19 @@
 
 pub mod lint;
 
+use format198x_acorn_uef::{Uef, cassette::CassetteFile};
 use format198x_sinclair_zx_spectrum_tap::{Header, HeaderKind, TapBlock, encode};
 
 /// The auto-start line the Spectrum ROM reads as "do not run": any value of
 /// 32768 or more.
 const NO_AUTORUN: u16 = 32768;
+
+/// The addresses BASIC II's SAVE gives a program on a Model B with no disc
+/// system: `PAGE`, where it loads, and BASIC's own entry point. The top half
+/// of each says the file belongs to the machine itself, not a second
+/// processor. They match a tape the machine saved.
+const BBC_LOAD: u32 = 0xFFFF_0E00;
+const BBC_EXECUTION: u32 = 0xFFFF_8023;
 
 /// A machine the verb builds for. Each has one BASIC and one container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +33,8 @@ pub enum Machine {
     SinclairZxSpectrum,
     /// Commodore BASIC V2, written as a `.prg`.
     CommodoreC64,
+    /// BBC BASIC II on a Model B, written as a `.uef` tape.
+    AcornBbcMicro,
 }
 
 impl Machine {
@@ -34,6 +45,7 @@ impl Machine {
         match id {
             "sinclair-zx-spectrum" => Some(Self::SinclairZxSpectrum),
             "commodore-c64" => Some(Self::CommodoreC64),
+            "acorn-bbc-micro" => Some(Self::AcornBbcMicro),
             _ => None,
         }
     }
@@ -44,6 +56,7 @@ impl Machine {
         match self {
             Self::SinclairZxSpectrum => "sinclair-zx-spectrum",
             Self::CommodoreC64 => "commodore-c64",
+            Self::AcornBbcMicro => "acorn-bbc-micro",
         }
     }
 
@@ -53,6 +66,7 @@ impl Machine {
         match self {
             Self::SinclairZxSpectrum => "tap",
             Self::CommodoreC64 => "prg",
+            Self::AcornBbcMicro => "uef",
         }
     }
 }
@@ -65,7 +79,7 @@ pub struct Built {
     /// Numbered lines in the listing (blank lines are not counted).
     pub lines: usize,
     /// The tokenised program's length, without any container framing (the
-    /// C64 load address, the TAP header and block framing).
+    /// C64 load address, the TAP or UEF header and block framing).
     pub program_length: usize,
     /// The line the program runs from when loaded, or `None` when it does not
     /// run by itself.
@@ -144,6 +158,12 @@ impl From<format198x_sinclair_zx_spectrum_bas::ListingError> for Error {
     }
 }
 
+impl From<format198x_acorn_bbc_micro_bas::ListingError> for Error {
+    fn from(e: format198x_acorn_bbc_micro_bas::ListingError) -> Self {
+        Self::input(e.line, e.message)
+    }
+}
+
 impl From<format198x_commodore_c64_bas::ListingError> for Error {
     fn from(e: format198x_commodore_c64_bas::ListingError) -> Self {
         Self::input(e.line, e.message)
@@ -151,8 +171,9 @@ impl From<format198x_commodore_c64_bas::ListingError> for Error {
 }
 
 /// Tokenise one listing and package it for `machine`. `name` is the tape
-/// header name (Spectrum; passed through [`tape_name`]). `autorun`
-/// makes a Spectrum tape run from the program's first line once loaded.
+/// header name, put through [`tape_name`] for the Spectrum and
+/// [`bbc_tape_name`] for the BBC Micro. `autorun` makes a Spectrum tape run
+/// from the program's first line once loaded.
 ///
 /// # Errors
 /// Returns the tokeniser's error, which names the source line when there is
@@ -196,6 +217,28 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
                 autorun: None,
             })
         }
+        Machine::AcornBbcMicro => {
+            let program = format198x_acorn_bbc_micro_bas::tokenise(source)?;
+            let program_length = program.bytes.len();
+            let file = CassetteFile {
+                name: bbc_tape_name(name),
+                load_address: BBC_LOAD,
+                execution_address: BBC_EXECUTION,
+                locked: false,
+                data: program.bytes,
+            };
+            let mut tape = Uef::new(10, 0);
+            tape.chunks = file
+                .to_chunks()
+                .map_err(|e| Error::argument(e.to_string()))?;
+            Ok(Built {
+                bytes: tape.encode().map_err(|e| Error::build(e.to_string()))?,
+                lines,
+                program_length,
+                // The player types CHAIN "": a BBC tape cannot start itself.
+                autorun: None,
+            })
+        }
     }
 }
 
@@ -213,13 +256,26 @@ pub fn tape_name(name: &str) -> String {
         .collect()
 }
 
+/// A name the BBC Micro can load by: [`tape_name`]'s characters, with `_` for
+/// each space, `"` and `|`. MOS 1.20 reads the name in `CHAIN "MY GAME"`
+/// only as far as the space, so it never finds that file; `"` and `|` are
+/// special to it too.
+#[must_use]
+pub fn bbc_tape_name(name: &str) -> String {
+    tape_name(name).replace([' ', '"', '|'], "_")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn machine_ids_round_trip() {
-        for m in [Machine::SinclairZxSpectrum, Machine::CommodoreC64] {
+        for m in [
+            Machine::SinclairZxSpectrum,
+            Machine::CommodoreC64,
+            Machine::AcornBbcMicro,
+        ] {
             assert_eq!(Machine::from_id(m.id()), Some(m));
         }
         assert_eq!(Machine::from_id("bbc-micro"), None);
@@ -251,8 +307,43 @@ mod tests {
     }
 
     #[test]
+    fn bbc_tape_names_are_ones_the_machine_can_find() {
+        assert_eq!(bbc_tape_name("my game"), "my_game");
+        assert_eq!(bbc_tape_name("a|b\"c"), "a_b_c");
+        assert_eq!(bbc_tape_name("fairway-unit-01"), "fairway-un");
+    }
+
+    #[test]
+    fn a_bbc_program_is_the_file_save_writes() {
+        let built = build(
+            Machine::AcornBbcMicro,
+            "   10 PRINT \"HI\"\n",
+            "hello",
+            true,
+        )
+        .expect("builds");
+        let tape = Uef::parse(&built.bytes).expect("parses");
+        let files = CassetteFile::read_all(&tape.chunks).expect("reads");
+        let program = b"\r\x00\x0a\x0b \xf1 \"HI\"\r\xff";
+        assert_eq!(
+            files,
+            [CassetteFile {
+                name: "hello".to_owned(),
+                load_address: 0xFFFF_0E00,
+                execution_address: 0xFFFF_8023,
+                locked: false,
+                data: program.to_vec(),
+            }]
+        );
+        assert_eq!(built.program_length, program.len());
+        assert_eq!(built.autorun, None);
+    }
+
+    #[test]
     fn errors_keep_the_source_line() {
         let err = build(Machine::CommodoreC64, "10 PRINT\nX\n", "t", true).expect_err("fails");
+        assert_eq!(err.line, 2);
+        let err = build(Machine::AcornBbcMicro, "10 CLS\nX\n", "t", true).expect_err("fails");
         assert_eq!(err.line, 2);
         let err = build(Machine::SinclairZxSpectrum, "\n", "t", true).expect_err("fails");
         assert_eq!(err.line, 0);
