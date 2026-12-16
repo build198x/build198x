@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/build198x/build198x/compare/build198x-v0.7.0...build198x-v0.8.0) - 2026-12-16
+
+### Added
+
+- build BASIC listings in the browser
+- catch a space between PROC or FN and its name
+
 ## [0.7.0](https://github.com/build198x/build198x/compare/build198x-v0.6.0...build198x-v0.7.0) - 2026-12-16
 
 ### Added
