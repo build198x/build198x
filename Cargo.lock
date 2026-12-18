@@ -226,9 +226,9 @@ checksum = "296666a556d220264342f3ffe23cc319132922e15d5853079c1c27ae76ca4ad6"
 
 [[package]]
 name = "format198x-sinclair-zx-spectrum-bas"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b454ee397e33f200d79a874639aeff1fe4d990e68438076f3dc05054c94126f"
+checksum = "3285498abde6f1912594b7aac39998059a9eafc5fafbc8faca19f2075b66799a"
 
 [[package]]
 name = "format198x-sinclair-zx-spectrum-scr"
