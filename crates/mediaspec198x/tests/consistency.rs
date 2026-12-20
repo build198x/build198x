@@ -211,6 +211,11 @@ fn sprite_profiles_consistent() {
                         "{at}: a width step must fill whole bytes"
                     );
                 }
+                PixelEncoding::PlanesPerTile { bits_per_pixel }
+                | PixelEncoding::PlanesPerRow { bits_per_pixel } => {
+                    assert!(matches!(bits_per_pixel, 1 | 2 | 4 | 8), "{at}");
+                    assert_eq!(sprite.width_step % 8, 0, "{at}");
+                }
                 // PixelEncoding is non_exhaustive; a new variant must come
                 // with its own consistency checks here.
                 _ => panic!("{at}: unchecked pixel encoding"),
