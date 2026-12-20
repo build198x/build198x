@@ -181,6 +181,8 @@ pub struct CellGrid {
 /// ST fast-follow), so external matches must carry a wildcard arm.
 #[non_exhaustive]
 pub enum ConstraintRule {
+    /// A map of tile numbers. The mode's cell grid gives the palette region.
+    Tiles(&'static TileProfile),
     /// ZX Spectrum attribute rule: per 8×8 cell, one INK and one PAPER
     /// colour (each 0–7), both drawn from the *same* brightness half as
     /// selected by the cell's BRIGHT bit — BRIGHT applies to ink and paper
@@ -266,6 +268,44 @@ pub struct SpriteProfile {
     pub notes: &'static str,
 }
 
+/// Tile storage and palette limits for a mapped screen mode.
+/// The parent mode supplies dimensions, pixel aspect and palette regions.
+/// The machine supplies the colour interpretation and sprite cell sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TileProfile {
+    pub width: u8,
+    pub height: u8,
+    pub pixels: PixelEncoding,
+    pub background_palettes: u8,
+    pub sprite_palettes: u8,
+    pub colours_per_palette: u8,
+    /// Indices common to every declared palette, including sprite slots.
+    pub shared_indices: &'static [u8],
+    pub background_prefix: &'static str,
+    pub sprite_prefix: &'static str,
+    pub tiles_per_bank: u16,
+    pub banks: u8,
+    /// Whether backgrounds and sprites draw from the same tile budget.
+    pub shared_tiles: bool,
+    pub map_entry_bytes: u8,
+    pub attributes: TileAttributes,
+    pub map_flips: bool,
+    pub sprite_flips: bool,
+    pub sprites_per_scanline: u8,
+    pub sprites_per_screen: u8,
+}
+
+/// Where the palette choice for a map region is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TileAttributes {
+    /// Four two-bit selectors in reading order per byte, one per quadrant.
+    Quadrants,
+    /// Attribute bits in each tile's own map entry.
+    InEntry,
+}
+
 /// How a sprite's or tile's pixels become bytes.
 ///
 /// `#[non_exhaustive]`: planar layouts (separate planes per tile, planes
@@ -273,6 +313,10 @@ pub struct SpriteProfile {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum PixelEncoding {
+    /// Each tile stores all rows of plane zero, then all of plane one, etc.
+    PlanesPerTile { bits_per_pixel: u8 },
+    /// Each row stores its planes together, least significant plane first.
+    PlanesPerRow { bits_per_pixel: u8 },
     /// Pixels packed side by side, `bits_per_pixel` each, the leftmost pixel
     /// in the byte's most significant bits.
     Packed {
@@ -288,6 +332,8 @@ pub enum PixelEncoding {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum SpriteColour {
+    /// Each sprite selects one of the mode's sprite palettes.
+    PalettePerSprite,
     /// The sprite is drawn into the screen, so the profile's screen mode's
     /// cell rule applies to it, cell by cell.
     ScreenCells,
@@ -300,6 +346,8 @@ pub enum SpriteColour {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum ShowThrough {
+    /// Pixels with this index let the background show through.
+    TransparentIndex(u8),
     /// A separate 1-bit mask, the sprite's size, drawn as
     /// `screen' = (screen AND mask) OR data`: a mask bit of 0 covers the
     /// background and 1 lets it show.
@@ -313,6 +361,8 @@ pub enum ShowThrough {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum SpriteLayout {
+    /// Consecutive tiles, top first. Tall pairs start on an even tile.
+    VerticalPairs,
     /// Rows top to bottom, each row's bytes left to right. A mask, where
     /// there is one, is a separate block in the same order; colour
     /// attributes, where there are any, are a third block, one byte per
@@ -386,6 +436,7 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
 
 pub mod commodore_amiga_ocs;
 pub mod commodore_c64;
+pub mod nintendo_nes;
 pub mod sinclair_zx_spectrum;
 
 /// Every machine this spec describes ([`machines`] is the public road in).
@@ -393,6 +444,7 @@ const MACHINES: &[&MachineGraphics] = &[
     &sinclair_zx_spectrum::MACHINE,
     &commodore_c64::MACHINE,
     &commodore_amiga_ocs::MACHINE,
+    &nintendo_nes::MACHINE,
 ];
 
 /// All machines.
