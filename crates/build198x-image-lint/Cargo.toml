@@ -18,7 +18,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-mediaspec198x = { path = "../mediaspec198x", version = "0.1.1" }
+mediaspec198x = { path = "../mediaspec198x", version = "0.1.2" }
 
 [lints]
 workspace = true
