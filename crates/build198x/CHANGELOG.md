@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2](https://github.com/build198x/build198x/compare/build198x-v0.8.1...build198x-v0.8.2) - 2026-12-21
+
+### Added
+
+- *(mediaspec)* describe NES tile banks, palette regions and hardware sprites
+
+### Fixed
+
+- preserve sprite codes when adding NES profiles
+
 ## [0.8.1](https://github.com/build198x/build198x/compare/build198x-v0.8.0...build198x-v0.8.1) - 2026-12-16
 
 ### Added

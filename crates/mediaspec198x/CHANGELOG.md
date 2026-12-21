@@ -13,6 +13,16 @@ starts its released history at 0.1.0.
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/build198x/build198x/compare/mediaspec198x-v0.1.1...mediaspec198x-v0.1.2) - 2026-12-21
+
+### Added
+
+- *(mediaspec)* describe NES tile banks, palette regions and hardware sprites
+
+### Fixed
+
+- preserve sprite codes when adding NES profiles
+
 ## [0.1.1](https://github.com/build198x/build198x/compare/mediaspec198x-v0.1.0...mediaspec198x-v0.1.1) - 2026-12-03
 
 ### Added
