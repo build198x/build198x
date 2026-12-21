@@ -313,62 +313,53 @@ pub enum TileAttributes {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum PixelEncoding {
-    /// Each tile stores all rows of plane zero, then all of plane one, etc.
-    PlanesPerTile { bits_per_pixel: u8 },
-    /// Each row stores its planes together, least significant plane first.
-    PlanesPerRow { bits_per_pixel: u8 },
     /// Pixels packed side by side, `bits_per_pixel` each, the leftmost pixel
     /// in the byte's most significant bits.
     Packed {
         /// Bits per pixel: 1, 2, 4 or 8.
         bits_per_pixel: u8,
     },
+    /// Each tile stores all rows of plane zero, then all of plane one, etc.
+    PlanesPerTile { bits_per_pixel: u8 },
+    /// Each row stores its planes together, least significant plane first.
+    PlanesPerRow { bits_per_pixel: u8 },
 }
 
 /// Where a sprite's colours come from.
-///
-/// `#[non_exhaustive]`: hardware sprites with their own colour registers
-/// arrive with the machines that have them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum SpriteColour {
-    /// Each sprite selects one of the mode's sprite palettes.
-    PalettePerSprite,
     /// The sprite is drawn into the screen, so the profile's screen mode's
     /// cell rule applies to it, cell by cell.
     ScreenCells,
+    /// Each sprite selects one of the mode's sprite palettes.
+    PalettePerSprite,
 }
 
 /// How the background shows through a sprite.
-///
-/// `#[non_exhaustive]`: a see-through colour index, as hardware sprites
-/// use, arrives with the machines that have one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum ShowThrough {
-    /// Pixels with this index let the background show through.
-    TransparentIndex(u8),
     /// A separate 1-bit mask, the sprite's size, drawn as
     /// `screen' = (screen AND mask) OR data`: a mask bit of 0 covers the
     /// background and 1 lets it show.
     Mask,
+    /// Pixels with palette index zero let the background show through.
+    TransparentZero,
 }
 
 /// The order a sprite's bytes are stored in.
-///
-/// `#[non_exhaustive]`: hardware layouts, and interleaved mask-and-data
-/// pairs, arrive when something needs them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum SpriteLayout {
-    /// Consecutive tiles, top first. Tall pairs start on an even tile.
-    VerticalPairs,
     /// Rows top to bottom, each row's bytes left to right. A mask, where
     /// there is one, is a separate block in the same order; colour
     /// attributes, where there are any, are a third block, one byte per
     /// cell, cells left to right and then top to bottom. A sheet repeats
     /// the blocks for each frame, frames in reading order.
     SeparateBlocks,
+    /// Consecutive tiles, top first. Tall pairs start on an even tile.
+    VerticalPairs,
 }
 
 /// How colour works on a machine.

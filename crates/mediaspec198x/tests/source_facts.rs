@@ -278,7 +278,7 @@ fn nes_nrom_tile_budget_and_sprite_limits() {
     );
     assert_eq!(s.pixels, t.pixels);
     assert_eq!(s.colour, SpriteColour::PalettePerSprite);
-    assert_eq!(s.show_through, ShowThrough::TransparentIndex(0));
+    assert_eq!(s.show_through, ShowThrough::TransparentZero);
     assert_eq!(s.layout, SpriteLayout::VerticalPairs);
 }
 
