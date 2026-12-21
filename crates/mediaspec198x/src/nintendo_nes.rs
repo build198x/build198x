@@ -55,7 +55,7 @@ const SPRITE: SpriteProfile = SpriteProfile {
     max_height: Some(16),
     pixels: PIXELS,
     colour: SpriteColour::PalettePerSprite,
-    show_through: ShowThrough::TransparentIndex(0),
+    show_through: ShowThrough::TransparentZero,
     layout: SpriteLayout::VerticalPairs,
     notes: "PPUCTRL selects one height for the whole screen. In 8×16 mode the low bit of the sprite number selects the pattern bank.",
 };

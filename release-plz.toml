@@ -92,8 +92,8 @@ commit_parsers = [
 # release-plz rejects git_only alongside publish = true, and the two crates below
 # do publish.
 #
-# changelog_include lists the internal crates that ship inside build198x's
-# release. A releasable commit (feat/fix/perf/revert) in either of them cuts a
+# changelog_include lists the crates that ship inside build198x's
+# release. A releasable commit (feat/fix/perf/revert) in any of them cuts a
 # build198x release, and its entry lands in build198x's changelog. Without it a
 # fix confined to the image lint never released: release-plz looked only at
 # build198x's own files.
@@ -101,7 +101,7 @@ commit_parsers = [
 name = "build198x"
 publish = false
 git_only = true
-changelog_include = ["build198x-image-lint", "build198x-web"]
+changelog_include = ["build198x-image-lint", "build198x-web", "mediaspec198x"]
 
 [[package]]
 name = "mediaspec198x"
