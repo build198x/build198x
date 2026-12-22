@@ -91,6 +91,7 @@ use build198x::format::{art_studio, ilbm, koala, scr};
 use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 
+mod hdf_cli;
 mod tiles_cli;
 
 /// Monotonic counter making temp-file names unique within the process.
@@ -141,6 +142,7 @@ fn main() -> ExitCode {
             "tiles" => tiles_cli::command(rest),
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
+            "hdf" => hdf_cli::command(rest),
             "basic" => basic_command(rest),
             "plus3" => plus3_command(rest),
             "tape" => tape_command(rest),
@@ -1918,6 +1920,12 @@ fn aliases_input<P: AsRef<Path>>(output: &Path, inputs: &[P]) -> bool {
 /// Write `bytes` to `path` atomically: temp file in the destination
 /// directory, then rename. A failed run never leaves a truncated output.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_with_replace(path, bytes, true)
+}
+
+fn write_atomic_with_replace(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    use std::io::Write as _;
+
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
@@ -1931,17 +1939,31 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        // The temp file may exist part-written (create succeeded, write
-        // failed); remove it so a failed run leaves nothing behind.
+    let mut file = std::fs::File::create_new(&tmp)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let written = file.write_all(bytes);
+    drop(file);
+
+    let committed = written.and_then(|()| {
+        if replace {
+            std::fs::rename(&tmp, path)
+        } else {
+            // A hard link publishes complete bytes and fails if another
+            // process has claimed the destination since the earlier check.
+            std::fs::hard_link(&tmp, path)
+        }
+    });
+    if !replace || committed.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", path.display()));
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write {}: {e}", path.display()));
+
+    match committed {
+        Err(e) if !replace && e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+            "{} exists (pass --force to replace it)",
+            path.display()
+        )),
+        result => result.map_err(|e| format!("cannot write {}: {e}", path.display())),
     }
-    Ok(())
 }
 
 /// Resolve the report's top-level palette object from the first
@@ -2380,6 +2402,7 @@ fn top_usage() -> String {
          \x20 {name} tiles decode --machine <id> --chr <file.chr> --palettes <file.pal> -o <dir> [maps]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
+         \x20 {name} hdf create <out.hdf> [--label <name>] [--add <host>[=<guest>]]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix]\n\
          \x20 {name} plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>\n\
@@ -3169,7 +3192,7 @@ fn adf_create(args: &[String]) -> ExitCode {
             "--add" => {
                 i += 1;
                 match rest.get(i) {
-                    Some(v) => match adf_parse_add(v) {
+                    Some(v) => match parse_amiga_add(v) {
                         Ok(pair) => adds.push(pair),
                         Err(e) => return adf_verb_arg_error("create", &e),
                     },
@@ -3207,7 +3230,7 @@ fn adf_create(args: &[String]) -> ExitCode {
     let Some(out_path) = out_path else {
         return adf_verb_arg_error("create", "no output path given (<out.adf>)");
     };
-    let label = label.unwrap_or_else(|| adf_default_label(&out_path));
+    let label = label.unwrap_or_else(|| default_amiga_label(&out_path));
     if let Err(e) = adf_validate_protections(&adds, &protections) {
         return adf_verb_arg_error("create", &e);
     }
@@ -3260,7 +3283,7 @@ fn adf_create(args: &[String]) -> ExitCode {
 /// Parse an `--add` spec `host[=dest]`. Without `=`, the destination is the host
 /// basename at the root; a `dest` ending in `/` keeps the basename inside it.
 /// Split on the first `=` so Windows drive-letter host paths survive.
-fn adf_parse_add(spec: &str) -> Result<(String, String), String> {
+fn parse_amiga_add(spec: &str) -> Result<(String, String), String> {
     match spec.split_once('=') {
         Some((host, dest)) => {
             if host.is_empty() {
@@ -3344,7 +3367,7 @@ fn adf_host_basename(host: &str) -> String {
         .unwrap_or_else(|| host.to_owned())
 }
 
-fn adf_default_label(out_path: &str) -> String {
+fn default_amiga_label(out_path: &str) -> String {
     let stem = Path::new(out_path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -4621,25 +4644,25 @@ mod tests {
     #[test]
     fn adf_parse_add_maps_host_to_dest() {
         assert_eq!(
-            adf_parse_add("mygame").unwrap(),
+            parse_amiga_add("mygame").unwrap(),
             ("mygame".to_owned(), "mygame".to_owned())
         );
         assert_eq!(
-            adf_parse_add("boot.exe=c/boot").unwrap(),
+            parse_amiga_add("boot.exe=c/boot").unwrap(),
             ("boot.exe".to_owned(), "c/boot".to_owned())
         );
         assert_eq!(
-            adf_parse_add("logo.iff=art/").unwrap(),
+            parse_amiga_add("logo.iff=art/").unwrap(),
             ("logo.iff".to_owned(), "art/logo.iff".to_owned())
         );
-        assert!(adf_parse_add("=dest").is_err());
-        assert!(adf_parse_add("host=").is_err());
+        assert!(parse_amiga_add("=dest").is_err());
+        assert!(parse_amiga_add("host=").is_err());
     }
 
     #[test]
     fn adf_default_label_capitalises_the_stem() {
-        assert_eq!(adf_default_label("game.adf"), "Game");
-        assert_eq!(adf_default_label("path/to/cool.adf"), "Cool");
+        assert_eq!(default_amiga_label("game.adf"), "Game");
+        assert_eq!(default_amiga_label("path/to/cool.adf"), "Cool");
     }
 
     #[test]

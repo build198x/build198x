@@ -38,6 +38,7 @@ dependencies = [
  "format198x-acorn-uef",
  "format198x-amstrad-cpc-dsk",
  "format198x-commodore-amiga-adf",
+ "format198x-commodore-amiga-hdf",
  "format198x-commodore-amiga-ilbm",
  "format198x-commodore-c64-art-studio",
  "format198x-commodore-c64-bas",
@@ -195,6 +196,21 @@ name = "format198x-commodore-amiga-adf"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "171dd65a1ded956ce9281cac73c9eb27ac966848450aa103bb26ea7cf6ff2adc"
+
+[[package]]
+name = "format198x-commodore-amiga-dos"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce6cec47981b07afc5715ca145085554998a3cdc924439b0fbe4ada5f4f40a44"
+
+[[package]]
+name = "format198x-commodore-amiga-hdf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c4dc11837d437e2b6b1210906771a4bdaca3b52da84df59eab853e3ef794467"
+dependencies = [
+ "format198x-commodore-amiga-dos",
+]
 
 [[package]]
 name = "format198x-commodore-amiga-ilbm"
