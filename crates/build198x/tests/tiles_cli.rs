@@ -286,3 +286,260 @@ fn tiles_is_listed_in_top_level_help() {
     assert!(!stdout(&["image", "descale", "--help"]).contains("tiles --machine"));
     assert!(stdout(&["tiles", "--help"]).contains("--font <png>:<chars>"));
 }
+
+fn two_sprite_palettes(dir: &Scratch) {
+    fs::write(
+        dir.0.join("art.palettes"),
+        PALETTES.replace("sp1 $0F $13 $16 $20", "sp1 $0F $17 $19 $21"),
+    )
+    .expect("declare a distinct second sprite palette");
+}
+
+#[test]
+fn tall_sprites_keep_pairs_aligned_and_reuse_flipped_cells() {
+    let dir = Scratch::new("tall-sprites");
+    two_sprite_palettes(&dir);
+    let mut sheet = RgbaImage::from_pixel(32, 16, Rgba([1, 2, 3, 0]));
+    sheet.put_pixel(0, 1, rgb(0x13));
+    sheet.put_pixel(5, 15, rgb(0x20));
+    sheet.put_pixel(8, 14, rgb(0x17));
+    sheet.put_pixel(13, 0, rgb(0x21));
+    sheet.put_pixel(23, 14, rgb(0x13));
+    sheet.put_pixel(18, 0, rgb(0x20));
+    sheet.put_pixel(24, 0, rgb(0x16));
+    dir.save("tall.png", &sheet);
+    assert_code(
+        dir.run(&["--sprites", "tall.png", "--sprite-size", "8x16"]),
+        0,
+        "",
+    );
+
+    let mut expected = vec![0; 8192];
+    expected[4096 + 1] = 0x80;
+    expected[4112 + 7] = 0x04;
+    expected[4112 + 15] = 0x04;
+    expected[4128 + 8] = 0x80;
+    assert_eq!(dir.bytes("art.chr"), expected);
+    assert_eq!(
+        dir.bytes("art.inc"),
+        b"BG_TILE_COUNT = 1\nSPRITE_TILE_COUNT = 4\n"
+    );
+    let report = dir.report();
+    assert!(report.contains(r#""width": 8, "height": 16, "pattern_bank": 1, "tiles_used": 4, "tile_capacity": 256, "per_scanline": 8, "per_screen": 64"#));
+    assert!(report.contains(r#""added_tiles": 4, "merged_tiles": 4"#));
+    assert!(report.contains(r#""x": 8, "y": 0, "width": 8, "height": 16}, "tile": 0, "palette": 1, "flip_horizontal": false, "flip_vertical": true"#));
+    assert!(report.contains(r#""x": 16, "y": 0, "width": 8, "height": 16}, "tile": 0, "palette": 0, "flip_horizontal": true, "flip_vertical": true"#));
+    assert!(report.contains(r#""x": 24, "y": 0, "width": 8, "height": 16}, "tile": 2, "palette": 0, "flip_horizontal": false, "flip_vertical": false"#));
+}
+
+#[test]
+fn short_sprites_keep_their_own_bank_and_share_patterns_between_sheets() {
+    let dir = Scratch::new("short-sprites");
+    two_sprite_palettes(&dir);
+    let mut sheet = RgbaImage::from_pixel(8, 8, Rgba([0xff, 0xff, 0xff, 0]));
+    sheet.put_pixel(0, 0, rgb(0x13));
+    dir.save("sprite.png", &sheet);
+    sheet.put_pixel(0, 0, rgb(0x17));
+    dir.save("other.png", &sheet);
+    let mut background = RgbaImage::from_pixel(256, 240, rgb(0x0f));
+    background.put_pixel(0, 0, rgb(0x30));
+    dir.save("background.png", &background);
+    assert_code(
+        dir.run(&[
+            "--sprites",
+            "sprite.png",
+            "--screen",
+            "background.png",
+            "--sprites",
+            "other.png",
+        ]),
+        0,
+        "",
+    );
+    let mut chr = vec![0; 8192];
+    chr[16] = 0x80;
+    chr[4096] = 0x80;
+    assert_eq!(dir.bytes("art.chr"), chr);
+    assert_eq!(dir.bytes("background.nam")[0], 1);
+    let report = dir.report();
+    assert!(report.contains(r#""source": "other.png", "added_tiles": 0, "merged_tiles": 1"#));
+    assert!(
+        report.contains(
+            r#""tile": 0, "palette": 1, "flip_horizontal": false, "flip_vertical": false"#
+        )
+    );
+}
+
+#[test]
+fn sprite_refusals_cover_dimensions_transparency_and_the_whole_palette_cell() {
+    let dir = Scratch::new("sprite-refusals");
+    two_sprite_palettes(&dir);
+    let mut sheet = RgbaImage::from_pixel(8, 16, Rgba([11, 22, 33, 0]));
+    sheet.put_pixel(0, 0, rgb(0x13));
+    sheet.put_pixel(0, 8, rgb(0x17));
+    dir.save("sprite.png", &sheet);
+    let tall = ["--sprites", "sprite.png", "--sprite-size", "8x16"];
+    assert_code(
+        dir.run(&tall),
+        4,
+        "at pixel (0, 8): no single declared sprite palette covers this cell",
+    );
+    let report = dir.report();
+    assert!(report.contains(r#""region": {"x": 0, "y": 0, "width": 8, "height": 16}"#));
+    assert!(report.contains(r#""nearest": {"palette": 0,"#));
+    assert!(!dir.0.join("out/art.chr").exists());
+
+    sheet.put_pixel(0, 8, rgb(0x0f));
+    dir.save("sprite.png", &sheet);
+    assert_code(
+        dir.run(&tall),
+        4,
+        "opaque pixel colour is absent from the visible sprite palette entries",
+    );
+    sheet.put_pixel(0, 8, Rgba([0, 0, 0, 128]));
+    dir.save("sprite.png", &sheet);
+    assert_code(
+        dir.run(&tall),
+        4,
+        "sprite pixels must be opaque or fully transparent",
+    );
+    let bad_size = ["--sprites", "sprite.png", "--sprite-size", "8x32"];
+    assert_code(dir.run(&bad_size), 2, "unsupported sprite size 8x32");
+    dir.save("sprite.png", &RgbaImage::new(8, 8));
+    assert_code(dir.run(&tall), 4, "must be a grid of 8x16 cells");
+}
+
+#[test]
+fn tall_sprite_budget_counts_tiles_in_aligned_pairs() {
+    let dir = Scratch::new("sprite-budget");
+    let mut sheet = RgbaImage::new(8 * 129, 16);
+    for i in 0..129u32 {
+        let x = i * 8;
+        // The corner marker makes every cell asymmetric under either flip.
+        sheet.put_pixel(x, 0, rgb(0x16));
+        for bit in 0..8 {
+            if i & (1 << bit) != 0 {
+                sheet.put_pixel(x + 1 + bit % 4, 2 + bit / 4, rgb(0x13));
+            }
+        }
+    }
+    dir.save("bank.png", &sheet);
+    assert_code(
+        dir.run(&["--sprites", "bank.png", "--sprite-size", "8x16"]),
+        4,
+        "at pixel (1024, 0): sprite tile budget exceeded (256 tiles)",
+    );
+    assert!(!dir.0.join("out/art.chr").exists());
+}
+
+#[test]
+fn blocks_record_four_tiles_in_reading_order_after_fonts_and_screens() {
+    let dir = Scratch::new("blocks");
+    let mut font = RgbaImage::from_pixel(8, 8, rgb(0x0f));
+    font.put_pixel(0, 0, rgb(0x30));
+    dir.save("font.png", &font);
+    let mut screen = RgbaImage::from_pixel(256, 240, rgb(0x0f));
+    screen.put_pixel(1, 0, rgb(0x30));
+    dir.save("screen.png", &screen);
+    let mut blocks = RgbaImage::from_pixel(32, 32, rgb(0x0f));
+    for (x, y, colour) in [
+        (0, 0, 0x30),
+        (8, 0, 0x16),
+        (0, 8, 0x2b),
+        (16, 0, 0x21),
+        (24, 0, 0x19),
+        (16, 8, 0x2b),
+        (0, 16, 0x17),
+        (8, 24, 0x2a),
+    ] {
+        blocks.put_pixel(x, y, rgb(colour));
+    }
+    dir.save("stage.png", &blocks);
+    assert_code(
+        dir.run(&[
+            "--blocks",
+            "stage.png",
+            "--screen",
+            "screen.png",
+            "--font",
+            "font.png:A",
+        ]),
+        0,
+        "",
+    );
+    assert_eq!(
+        dir.bytes("stage.blk"),
+        [1, 3, 4, 0, 0, 1, 3, 4, 0, 2, 3, 0, 0, 4, 1, 0, 0, 0, 0, 0,]
+    );
+    assert_eq!(dir.bytes("screen.nam")[0], 2);
+    assert_eq!(dir.bytes("art.inc"), b"GLYPH_A = 1\nBLOCK_STAGE_0 = 0\nBLOCK_STAGE_1 = 1\nBLOCK_STAGE_2 = 2\nBLOCK_STAGE_3 = 3\nBLOCK_STAGE_COUNT = 4\nBLOCK_STAGE_WIDTH = 16\nBLOCK_STAGE_HEIGHT = 16\nBLOCK_STAGE_RECORDS_PER_BLOCK = 1\nBG_TILE_COUNT = 5\nSPRITE_TILE_COUNT = 0\n");
+    assert!(
+        dir.report()
+            .contains(r#""kind": "blocks", "cells": 16, "added": 2, "merged": 14"#)
+    );
+}
+
+#[test]
+fn blocks_refuse_palette_conflicts_and_partial_cells() {
+    let dir = Scratch::new("block-refusals");
+    let mut blocks = RgbaImage::from_pixel(16, 16, rgb(0x0f));
+    blocks.put_pixel(0, 0, rgb(0x16));
+    blocks.put_pixel(8, 8, rgb(0x17));
+    dir.save("stage.png", &blocks);
+    let args = ["--blocks", "stage.png"];
+    assert_code(
+        dir.run(&args),
+        4,
+        "at pixel (8, 8): no single declared background palette covers this region",
+    );
+    assert!(
+        dir.report()
+            .contains(r#""region": {"x": 0, "y": 0, "width": 16, "height": 16}"#)
+    );
+    assert!(!dir.0.join("out/stage.blk").exists());
+    dir.save("stage.png", &RgbaImage::from_pixel(8, 16, rgb(0x0f)));
+    assert_code(
+        dir.run(&args),
+        4,
+        "block sheet 8x16 must be a grid of 16x16 blocks",
+    );
+}
+
+#[test]
+fn larger_blocks_group_native_records_before_the_next_logical_block() {
+    let dir = Scratch::new("large-blocks");
+    let mut sheet = RgbaImage::from_pixel(64, 32, rgb(0x0f));
+    for i in 0..8 {
+        let colour = if i % 2 == 0 { 0x30 } else { 0x21 };
+        sheet.put_pixel(i % 4 * 16 + i, i / 4 * 16, rgb(colour));
+    }
+    dir.save("stage.png", &sheet);
+    assert_code(
+        dir.run(&["--blocks", "stage.png", "--block-size", "32x32"]),
+        0,
+        "",
+    );
+    assert_eq!(
+        dir.bytes("stage.blk"),
+        [
+            1, 0, 0, 0, 0, 2, 0, 0, 0, 2, 5, 0, 0, 0, 0, 6, 0, 0, 0, 2, 3, 0, 0, 0, 0, 4, 0, 0, 0,
+            2, 7, 0, 0, 0, 0, 8, 0, 0, 0, 2,
+        ]
+    );
+    assert_eq!(
+        dir.bytes("art.inc"),
+        b"BLOCK_STAGE_0 = 0\nBLOCK_STAGE_1 = 1\nBLOCK_STAGE_COUNT = 2\nBLOCK_STAGE_WIDTH = 32\nBLOCK_STAGE_HEIGHT = 32\nBLOCK_STAGE_RECORDS_PER_BLOCK = 4\nBG_TILE_COUNT = 9\nSPRITE_TILE_COUNT = 0\n",
+    );
+    assert!(dir.report().contains(r#""width": 32, "height": 32, "record_width": 16, "record_height": 16, "count": 2, "records_per_block": 4"#));
+
+    assert_code(
+        dir.run(&["--blocks", "stage.png", "--block-size", "24x16"]),
+        2,
+        "must be a positive multiple of 16x16",
+    );
+    assert_code(
+        dir.run(&["--blocks", "stage.png", "--block-size", "48x16"]),
+        4,
+        "must be a grid of 48x16 blocks",
+    );
+}
