@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.4](https://github.com/build198x/build198x/compare/build198x-v0.8.3...build198x-v0.8.4) - 2026-12-22
+
+### Added
+
+- *(hdf)* master Amiga FFS data disks from host files
+
 ## [0.8.3](https://github.com/build198x/build198x/compare/build198x-v0.8.2...build198x-v0.8.3) - 2026-12-22
 
 ### Added
