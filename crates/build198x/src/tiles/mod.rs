@@ -3,6 +3,7 @@
 //! hardware colour indices. Format198x encodes the resulting indexed data.
 
 mod assets;
+mod decode;
 mod native;
 mod palettes;
 
@@ -14,6 +15,7 @@ use image::RgbaImage;
 pub use assets::{
     Asset, AssetConversion, AssetKind, BlockReport, SpriteCell, SpriteReport, SpriteSheetReport,
 };
+pub use decode::NativeTiles;
 use mediaspec198x::{ConstraintRule, Rgb};
 
 use native::Layout;

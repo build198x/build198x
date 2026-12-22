@@ -5,7 +5,8 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use image::{Rgba, RgbaImage};
 
@@ -40,8 +41,9 @@ impl Scratch {
         image.save(self.0.join(name)).expect("save PNG");
     }
 
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
+    fn encode_command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        command
             .args([
                 "tiles",
                 "--machine",
@@ -54,9 +56,38 @@ impl Scratch {
                 "art",
             ])
             .args(args)
+            .current_dir(&self.0);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.encode_command(args).output().expect("run tiles")
+    }
+
+    fn decode(&self, args: &[&str]) -> Output {
+        Command::new(BIN)
+            .args([
+                "tiles",
+                "decode",
+                "--machine",
+                NES,
+                "--chr",
+                "out/art.chr",
+                "--palettes",
+                "out/art.pal",
+                "-o",
+                "decoded",
+            ])
+            .args(args)
             .current_dir(&self.0)
             .output()
-            .expect("run tiles")
+            .expect("decode tiles")
+    }
+
+    fn picture(&self, name: &str) -> RgbaImage {
+        image::open(self.0.join(name))
+            .expect("read picture")
+            .to_rgba8()
     }
 
     fn bytes(&self, name: &str) -> Vec<u8> {
@@ -99,7 +130,14 @@ fn golden_font_and_bottom_row_share_a_bank() {
     screen.put_pixel(0, 0, rgb(0x30));
     screen.put_pixel(248, 232, rgb(0x21));
     dir.save("start.png", &screen);
-    let args = ["--screen", "start.png", "--font", "font.png:Aa"];
+    let args = [
+        "--screen",
+        "start.png",
+        "--font",
+        "font.png:Aa",
+        "--preview",
+        "preview.png",
+    ];
     assert_code(dir.run(&args), 0, "");
     let mut chr = vec![0; 8192];
     chr[16] = 0x80; // white in slot 1
@@ -131,6 +169,39 @@ fn golden_font_and_bottom_row_share_a_bank() {
         )
     );
 
+    assert_eq!(dir.picture("preview.png"), screen);
+    assert_code(dir.decode(&["--screen", "out/start.nam"]), 0, "");
+    assert_eq!(dir.picture("decoded/start.png"), screen);
+    let palettes =
+        fs::read_to_string(dir.0.join("decoded/palettes.txt")).expect("decoded palettes");
+    assert!(palettes.contains("bg3 $0F $20 $17 $2A"));
+    assert!(palettes.contains("bg0 $0F $30 $16 $2B"));
+    let roundtrip = Command::new(BIN)
+        .args([
+            "tiles",
+            "--machine",
+            NES,
+            "--palettes",
+            "decoded/palettes.txt",
+            "--screen",
+            "decoded/start.png",
+            "--font",
+            "font.png:Aa",
+            "-o",
+            "roundtrip",
+            "--name",
+            "art",
+        ])
+        .current_dir(&dir.0)
+        .output()
+        .expect("reconvert decoded screen");
+    assert_code(roundtrip, 0, "");
+    for name in ["art.chr", "art.pal", "start.nam"] {
+        assert_eq!(
+            fs::read(dir.0.join("roundtrip").join(name)).expect("roundtrip output"),
+            dir.bytes(name)
+        );
+    }
     assert_code(dir.run(&args), 5, "already exists; use --force");
     assert_eq!(dir.report(), report);
     let forced = [args.as_slice(), &["--force"]].concat();
@@ -309,10 +380,22 @@ fn tall_sprites_keep_pairs_aligned_and_reuse_flipped_cells() {
     sheet.put_pixel(24, 0, rgb(0x16));
     dir.save("tall.png", &sheet);
     assert_code(
-        dir.run(&["--sprites", "tall.png", "--sprite-size", "8x16"]),
+        dir.run(&[
+            "--sprites",
+            "tall.png",
+            "--sprite-size",
+            "8x16",
+            "--preview",
+            "tall-preview.png",
+        ]),
         0,
         "",
     );
+
+    for pixel in sheet.pixels_mut().filter(|pixel| pixel.0[3] == 0) {
+        *pixel = Rgba([0, 0, 0, 0]);
+    }
+    assert_eq!(dir.picture("tall-preview.png"), sheet);
 
     let mut expected = vec![0; 8192];
     expected[4096 + 1] = 0x80;
@@ -515,10 +598,31 @@ fn larger_blocks_group_native_records_before_the_next_logical_block() {
     }
     dir.save("stage.png", &sheet);
     assert_code(
-        dir.run(&["--blocks", "stage.png", "--block-size", "32x32"]),
+        dir.run(&[
+            "--blocks",
+            "stage.png",
+            "--block-size",
+            "32x32",
+            "--preview",
+            "out/stage-preview.png",
+        ]),
         0,
         "",
     );
+    assert_eq!(dir.picture("out/stage-preview.png"), sheet);
+    assert_code(
+        dir.decode(&[
+            "--blocks",
+            "out/stage.blk",
+            "--block-size",
+            "32x32",
+            "--block-columns",
+            "2",
+        ]),
+        0,
+        "",
+    );
+    assert_eq!(dir.picture("decoded/stage.png"), sheet);
     assert_eq!(
         dir.bytes("stage.blk"),
         [
@@ -542,4 +646,161 @@ fn larger_blocks_group_native_records_before_the_next_logical_block() {
         4,
         "must be a grid of 48x16 blocks",
     );
+}
+
+#[test]
+fn native_decode_can_extract_pattern_banks_without_a_map() {
+    let dir = Scratch::new("pattern-banks");
+    let mut font = RgbaImage::from_pixel(8, 8, rgb(0x0f));
+    font.put_pixel(1, 2, rgb(0x16));
+    dir.save("font.png", &font);
+    let mut sprite = RgbaImage::new(8, 8);
+    sprite.put_pixel(3, 4, rgb(0x13));
+    dir.save("sprite.png", &sprite);
+    assert_code(
+        dir.run(&["--font", "font.png:A", "--sprites", "sprite.png"]),
+        0,
+        "",
+    );
+    assert_code(dir.decode(&[]), 0, "");
+    let background = dir.picture("decoded/background.png");
+    let sprites = dir.picture("decoded/sprites.png");
+    assert_eq!(background.dimensions(), (128, 128));
+    assert_eq!(sprites.dimensions(), (128, 128));
+    assert_eq!(
+        image::imageops::crop_imm(&background, 8, 0, 8, 8).to_image(),
+        font
+    );
+    assert_eq!(
+        image::imageops::crop_imm(&sprites, 0, 0, 8, 8).to_image(),
+        sprite
+    );
+}
+
+#[test]
+fn decode_refuses_invalid_native_files_before_installing_any_outputs() {
+    let dir = Scratch::new("decode-errors");
+    fs::create_dir(dir.0.join("out")).expect("make input directory");
+    fs::write(dir.0.join("out/art.pal"), [0; 32]).expect("palette RAM");
+    fs::write(dir.0.join("out/art.chr"), [0; 4096]).expect("truncated CHR");
+    assert_code(dir.decode(&[]), 3, "out/art.chr: expected 8192 bytes");
+    fs::write(dir.0.join("out/art.chr"), [0; 8192]).expect("CHR");
+    fs::write(dir.0.join("out/screen.nam"), [0; 1024]).expect("nametable");
+    fs::write(dir.0.join("out/stage.blk"), [0, 0, 0, 0, 4]).expect("invalid block");
+    let args = ["--screen", "out/screen.nam", "--blocks", "out/stage.blk"];
+    assert_code(dir.decode(&args), 3, "invalid block palette 4");
+    fs::write(dir.0.join("out/stage.blk"), [0; 4]).expect("partial block");
+    assert_code(
+        dir.decode(&args),
+        3,
+        "expected complete five-byte block records",
+    );
+    assert!(!dir.0.join("decoded").exists());
+}
+
+#[test]
+fn preview_uses_normal_overwrite_and_input_protection() {
+    let dir = Scratch::new("preview-protection");
+    let screen = RgbaImage::from_pixel(256, 240, rgb(0x0f));
+    dir.save("screen.png", &screen);
+    dir.save("preview.png", &RgbaImage::new(1, 1));
+    assert_code(
+        dir.run(&["--screen", "screen.png", "--preview", "preview.png"]),
+        5,
+        "already exists",
+    );
+    assert!(!dir.0.join("out/art.chr").exists());
+    assert_code(
+        dir.run(&[
+            "--screen",
+            "screen.png",
+            "--preview",
+            "screen.png",
+            "--force",
+        ]),
+        5,
+        "aliases an input",
+    );
+    assert_eq!(dir.picture("screen.png"), screen);
+    assert_code(
+        dir.run(&[
+            "--screen",
+            "screen.png",
+            "--preview",
+            "preview.png",
+            "--force",
+        ]),
+        0,
+        "",
+    );
+    assert_eq!(dir.picture("preview.png"), screen);
+}
+
+struct Watch(Child);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn await_watch(predicate: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !predicate() {
+        assert!(
+            Instant::now() < deadline,
+            "watch did not reach the expected state"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn watch_keeps_the_last_good_set_through_refusals_and_rebuilds_after_repair() {
+    let dir = Scratch::new("watch");
+    let mut screen = RgbaImage::from_pixel(256, 240, rgb(0x0f));
+    dir.save("screen.png", &screen);
+    let diagnostics = dir.0.join("watch.log");
+    let log = fs::File::create(&diagnostics).expect("watch diagnostics file");
+    let _watch = Watch(
+        dir.encode_command(&[
+            "--watch",
+            "--preview",
+            "preview.png",
+            "--screen",
+            "screen.png",
+        ])
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .expect("start watch"),
+    );
+    let preview = dir.0.join("preview.png");
+    await_watch(|| preview.exists());
+    let snapshot = || {
+        [
+            "out/art.chr",
+            "out/art.pal",
+            "out/art.inc",
+            "out/screen.nam",
+            "out/report.json",
+            "preview.png",
+        ]
+        .map(|name| fs::read(dir.0.join(name)).expect("converted file"))
+    };
+    let original = snapshot();
+    fs::write(dir.0.join("screen.png"), b"partial save").expect("damage source");
+    await_watch(|| {
+        fs::read_to_string(&diagnostics).is_ok_and(|text| text.contains("cannot decode PNG"))
+    });
+    assert_eq!(snapshot(), original);
+    screen.put_pixel(0, 0, rgb(0x16));
+    dir.save("screen.png", &screen);
+    await_watch(|| image::open(&preview).is_ok_and(|image| image.to_rgba8() == screen));
+    let rebuilt = snapshot();
+    assert_ne!(rebuilt[0], original[0]);
+    assert_ne!(rebuilt[3], original[3]);
+    assert_ne!(rebuilt[4], original[4]);
+    assert_eq!(rebuilt[1], original[1]);
 }
