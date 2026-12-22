@@ -28,6 +28,16 @@ Re-signing updates the archive's `.sha256` and the manifest's
 checksum, because dist builds the Homebrew formula and `sha256.sum` from the
 manifest; release verification requires both to name the signed archives.
 
+**Amended 2026-12-22:** an archive built by an earlier attempt of the same run
+now qualifies, so a retry re-runs only the jobs that failed. Requiring the same
+attempt meant every retry rebuilt all five archives and needed two Apple
+Silicon runners within one attempt. GitHub was short of them, and
+`build198x-adf` 0.8.3 failed eleven attempts, six of them after its Apple
+Silicon build had succeeded. Every attempt of a run builds the same commit.
+The receipt must still match that commit, its lockfile, and the archive and
+executable hashes, and one from another run or a later attempt still fails.
+Asm198x has worked this way since 2026-12-16.
+
 Before hosting, the existing reusable package job independently verifies every
 selected receipt on all five native hosts. Existing Homebrew install, checksum
 rejection and native-output smoke tests remain required on both Linux hosts.

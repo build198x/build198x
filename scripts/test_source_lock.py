@@ -347,9 +347,28 @@ class ProducerTests(unittest.TestCase):
             changed["build"][key] = ""
             with self.assertRaises(ValueError):
                 verify_receipt(changed, artifact, source, env)
-        for key in env:
-            with self.assertRaises(ValueError):
-                verify_receipt(receipt, artifact, source, {**env, key: "different"})
+        for run in ("different", "124"):
+            with self.assertRaisesRegex(ValueError, "producer run differs"):
+                verify_receipt(receipt, artifact, source, {**env, "GITHUB_RUN_ID": run})
+        # A retry keeps archives from an earlier attempt of the same run.
+        for attempt in ("3", "10"):
+            verify_receipt(
+                receipt, artifact, source, {**env, "GITHUB_RUN_ATTEMPT": attempt}
+            )
+        with self.assertRaisesRegex(ValueError, "attempt is later"):
+            verify_receipt(
+                receipt, artifact, source, {**env, "GITHUB_RUN_ATTEMPT": "1"}
+            )
+        with self.assertRaisesRegex(ValueError, "producer attempt differs"):
+            verify_receipt(receipt, artifact, source, {"GITHUB_RUN_ID": "123"})
+        for attempt in ("0", "-1", "1.5", "local", "latest"):
+            changed = copy.deepcopy(receipt)
+            changed["build"]["run_attempt"] = attempt
+            with (
+                self.subTest(attempt=attempt),
+                self.assertRaisesRegex(ValueError, "invalid producer attempt"),
+            ):
+                verify_receipt(changed, artifact, source, env)
 
     def test_all_target_archive_bytes_are_checked(self) -> None:
         for target in TARGETS:
