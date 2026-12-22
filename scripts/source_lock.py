@@ -573,9 +573,23 @@ def verify_receipt(
         receipt["build"]["run_id"] == env.get("GITHUB_RUN_ID", "local"),
         "receipt producer run differs",
     )
+    verify_attempt(
+        receipt["build"]["run_attempt"], env.get("GITHUB_RUN_ATTEMPT", "local")
+    )
+
+
+def verify_attempt(producer: str, current: str) -> None:
+    """Accept an archive built by this attempt or an earlier one of the same run.
+
+    Every attempt of a run builds the same commit, so a retry may keep the
+    archives that finished. A later attempt than the current one cannot exist.
+    """
+    if current == "local":
+        require(producer == current, "receipt producer attempt differs")
+        return
+    require(bool(re.fullmatch(r"[1-9][0-9]*", producer)), "invalid producer attempt")
     require(
-        receipt["build"]["run_attempt"] == env.get("GITHUB_RUN_ATTEMPT", "local"),
-        "receipt producer attempt differs",
+        int(producer) <= int(current), "receipt producer attempt is later than this one"
     )
 
 
