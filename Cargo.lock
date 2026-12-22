@@ -42,6 +42,8 @@ dependencies = [
  "format198x-commodore-c64-art-studio",
  "format198x-commodore-c64-bas",
  "format198x-commodore-c64-koala",
+ "format198x-nintendo-nes-tiles",
+ "format198x-sega-master-system-tiles",
  "format198x-sinclair-zx-spectrum-bas",
  "format198x-sinclair-zx-spectrum-scr",
  "format198x-sinclair-zx-spectrum-tap",
@@ -223,6 +225,18 @@ name = "format198x-deflate"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "296666a556d220264342f3ffe23cc319132922e15d5853079c1c27ae76ca4ad6"
+
+[[package]]
+name = "format198x-nintendo-nes-tiles"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94ebac984f8bf18fee15f4de41c6c92904f8e177014c6f0697cce48317058e75"
+
+[[package]]
+name = "format198x-sega-master-system-tiles"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e933f2f785cb99e75495e9c66c41fa4f74b823ecdf2c53003c1edccff12ff5c"
 
 [[package]]
 name = "format198x-sinclair-zx-spectrum-bas"

@@ -30,3 +30,4 @@ pub mod convert;
 pub mod format;
 pub mod plus3;
 pub mod tape;
+pub mod tiles;
