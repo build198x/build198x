@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3](https://github.com/build198x/build198x/compare/build198x-v0.8.2...build198x-v0.8.3) - 2026-12-22
+
+### Added
+
+- *(tiles)* decode and preview NES art and rebuild on edits
+- *(tiles)* convert NES block sheets and hardware sprites
+- *(tiles)* convert NES screens and fonts into one tile bank
+
 ## [0.8.2](https://github.com/build198x/build198x/compare/build198x-v0.8.1...build198x-v0.8.2) - 2026-12-21
 
 ### Added
