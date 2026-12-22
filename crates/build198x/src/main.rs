@@ -2377,6 +2377,7 @@ fn top_usage() -> String {
          \x20 {name} image sprite <art.png> --machine <id> -o <name> [--mask <mask.png>] [--frame WxH]\n\
          \x20 {name} image descale <art.png> -o <out.png> [--scale N|XxY | --size WxH]\n\
          \x20 {name} tiles --machine <id> --palettes <file> --screen <art.png> -o <dir> --name <name>\n\
+         \x20 {name} tiles decode --machine <id> --chr <file.chr> --palettes <file.pal> -o <dir> [maps]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\

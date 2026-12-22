@@ -353,9 +353,26 @@ fn tiles_is_listed_in_top_level_help() {
         assert!(run.status.success());
         String::from_utf8(run.stdout).expect("help is UTF-8")
     };
-    assert!(stdout(&["--help"]).contains("tiles --machine"));
+    let top = stdout(&["--help"]);
+    assert!(top.contains("tiles --machine"));
+    assert!(top.contains("tiles decode --machine"));
     assert!(!stdout(&["image", "descale", "--help"]).contains("tiles --machine"));
-    assert!(stdout(&["tiles", "--help"]).contains("--font <png>:<chars>"));
+    let encode = stdout(&["tiles", "--help"]);
+    for flag in ["--font <png>:<chars>", "--preview <path.png>", "--watch"] {
+        assert!(encode.contains(flag), "{encode}");
+    }
+    let decode = stdout(&["tiles", "decode", "--help"]);
+    assert!(decode.starts_with("usage: build198x tiles decode"));
+    assert!(decode.contains("--block-columns N"));
+    assert!(decode.contains("palettes.txt"));
+    assert_code(
+        Command::new(BIN)
+            .args(["tiles", "decode"])
+            .output()
+            .expect("run decode"),
+        2,
+        "usage: build198x tiles decode",
+    );
 }
 
 fn two_sprite_palettes(dir: &Scratch) {

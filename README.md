@@ -6,6 +6,7 @@ One binary, one subcommand per tool:
 
 ```
 build198x image  <input.png> --machine <id> --format <f>   # images → native screen formats
+build198x tiles  --machine nintendo-nes --palettes <file> --screen <art.png> -o <dir> --name <name>
 build198x beeper <input.bpr> [--repeat <n>]                # phrase notation → audition WAV + Spectrum beeper asm
 build198x adf    create <out.adf> [flags]                  # files + directories → Amiga OFS/FFS volume
 build198x adf    <program> -o <out.adf>                    # hunk executable → bootable Amiga disk
@@ -24,6 +25,8 @@ For the Amiga, `--format planar` writes the raw bitplanes a program blits or poi
 build198x image font.png --machine commodore-amiga-ocs --format planar --size native --dither none -o font.bin
 ```
 
+**`tiles`** — converts PNGs for NES NROM games. Screens, fonts and blocks share a background tile bank, and sprites get their own bank. The report shows palette choices, tile budgets and the positions of refused pixels. See [NES tiles](#nes-tiles) for conversion, preview and decode.
+
 **`beeper`** — turns a textual phrase notation (notes, durations, rests) into two renderings of one timing model: a square-wave WAV for fast audition by ear, and the phrase as ZX Spectrum assembly in the table-free `beep`/`rest` idiom the Code198x curriculum teaches. Calibrated by regenerating Gloaming's hand-authored phrase constants exactly. First consumer: Gloaming's audio pass. The tool emits phrases, never the playback routines — those stay hand-written curriculum content.
 
 **`adf`** — creates, masters, verifies, and inspects Commodore Amiga ADF floppy images. `master` (and the shorthand form shown above) packages one hunk executable into a bootable disk; `create` authors a general OFS or FFS volume from files and directories. `verify` performs a deep structural and checksum check, while `info` reports the filesystem and directory contents. The command delegates the disk layout to the standalone [`format198x-commodore-amiga-adf`](https://crates.io/crates/format198x-commodore-amiga-adf) library owned by Format198x; Build198x owns the mastering workflow and CLI.
@@ -32,7 +35,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`tape`** — masters a loader, a loading screen and a program onto one tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). A program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
-Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), and [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md).
+Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), and [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md).
 
 ## Install
 
@@ -102,6 +105,73 @@ build198x-adf verify data.adf
 build198x-adf info --recursive data.adf
 build198x-adf manifest data.adf
 ```
+
+## NES tiles
+
+Available since [Build198x 0.8.3](https://github.com/build198x/build198x/releases/tag/build198x-v0.8.3).
+Start with a 256×240 PNG drawn in NES colours. Save the palettes you used
+as hardware colour numbers in a text file, for example `art.palettes`.
+
+```text
+bg0 $21 $0F $31 $30
+bg1 $21 $07 $17 $2A
+bg2 $21 $07 $17 $27
+bg3 $21 $0F $1A $2A
+sp0 $21 $0F $16 $37
+sp1 $21 $0F $16 $30
+sp2 $21 $0F $27 $38
+sp3 $21 $0F $10 $30
+```
+
+Each palette starts with the same backdrop. Draw with the exact RGB values
+from the pinned [`emu198x-v1` palette](crates/mediaspec198x/src/nintendo_nes.rs).
+Every 16×16 background region must fit one declared `bg` palette. An opaque
+sprite pixel uses one of the last three colours of a declared `sp` palette.
+Use fully transparent pixels for everything else in a sprite cell.
+
+```sh
+build198x tiles --machine nintendo-nes --palettes art.palettes \
+    --screen title.png --screen game.png -o build --name art --preview preview.png
+```
+
+You can pass each input flag more than once. One invocation shares the tile
+budgets across every input.
+
+| Input | Layout |
+| --- | --- |
+| `--screen title.png` | One 256×240 picture. |
+| `--font font.png:ABC` | One 8×8 cell per character in reading order. Font tiles are allocated before the other background tiles. |
+| `--blocks terrain.png` | A grid of 16×16 blocks by default. Use `--block-size 32x32` or another positive multiple of 16 in each dimension to group records. |
+| `--sprites runner.png` | A grid of 8×8 cells. Set `--sprite-size 8x16` to use tall sprites for the whole project. |
+
+The example writes `art.chr` (256 background tiles and 256 sprite tiles),
+`art.pal` (palette RAM), `title.nam` and `game.nam` (nametables with attributes),
+`art.inc` (glyph, block and tile-count symbols), and `report.json`. A block
+sheet also writes a `.blk` file with five bytes per 16×16 record. Its logical
+blocks and the records within each block are both in reading order. Sprite
+placements in the report include the bank-local tile number, palette and
+flip flags. [See the layout details and NES sprite placement example](docs/plans/2026-12-01-nes-tiles.md#using-nes-sprite-cells).
+
+`--preview` writes a PNG from the converted bytes. It shows the first screen,
+or the first block sheet or sprite sheet when there are no screens. A
+font-only project previews the background tile bank. Add `--watch` to
+rebuild after an image or palette edit. A refused edit preserves the last
+successful files and prints the diagnostic to stderr. Use `--force` to
+replace existing files on the first build. Stop watching with Ctrl+C.
+
+Reopen converted data in a pixel editor with `tiles decode`.
+
+```sh
+build198x tiles decode --machine nintendo-nes --chr build/art.chr \
+    --palettes build/art.pal --screen build/title.nam -o decoded
+```
+
+This writes `decoded/title.png` and a reusable `decoded/palettes.txt`. For
+blocks, use `--blocks build/terrain.blk` and pass its logical dimensions
+with `--block-size` and its number of blocks across with `--block-columns`.
+The defaults are 16×16 and one column. With just CHR and palette RAM, decode
+writes `background.png` and `sprites.png` as 16-column tile sheets coloured
+with `bg0` and `sp0`.
 
 ## BASIC listings
 
