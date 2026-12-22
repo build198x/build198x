@@ -5,11 +5,15 @@ use std::fs;
 use std::io::{self, Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+mod decode;
 
 use build198x::convert::normalise::MAX_PIXELS;
 use build198x::tiles::{
-    self, Asset, AssetKind, BlockReport, ErrorKind, Input, InputKind, Output, Project, Refusal,
-    Region, Report, SpriteReport,
+    self, Asset, AssetKind, BlockReport, ErrorKind, Input, InputKind, NativeTiles, Output, Project,
+    Refusal, Region, Report, SpriteReport,
 };
 use image::{ImageFormat, ImageReader, RgbaImage};
 
@@ -23,6 +27,8 @@ struct Options<'a> {
     name: &'a str,
     directory: &'a Path,
     force: bool,
+    preview: Option<&'a Path>,
+    watch: bool,
     inputs: Vec<(&'a str, SourceKind<'a>)>,
     sprite_size: (u32, u32),
     block_size: Option<(u32, u32)>,
@@ -41,10 +47,14 @@ pub(super) fn command(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    match parse(args)
-        .map_err(|message| (exit::USAGE, message))
-        .and_then(run)
-    {
+    let result = if args.first().is_some_and(|arg| arg == "decode") {
+        decode::run(&args[1..])
+    } else {
+        parse(args)
+            .map_err(|message| (exit::USAGE, message))
+            .and_then(run)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, message)) => {
             eprintln!("build198x tiles: {message}");
@@ -62,6 +72,8 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     let mut name = None;
     let mut directory = None;
     let mut force = false;
+    let mut watch = false;
+    let mut preview = None;
     let mut sprite_size = None;
     let mut block_size = None;
     let mut inputs = Vec::new();
@@ -71,10 +83,15 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
             force = true;
             continue;
         }
+        if flag == "--watch" {
+            watch = true;
+            continue;
+        }
         let set = match flag {
             "--machine" => Some(&mut machine),
             "--palettes" => Some(&mut palettes),
             "--name" => Some(&mut name),
+            "--preview" => Some(&mut preview),
             "-o" => Some(&mut directory),
             "--sprite-size" => Some(&mut sprite_size),
             "--block-size" => Some(&mut block_size),
@@ -111,12 +128,22 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
             "give at least one --font or --screen, or a --blocks or --sprites sheet".into(),
         );
     }
+    let preview = preview.map(Path::new);
+    if preview.is_some_and(|path| {
+        !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+    }) {
+        return Err("--preview needs a .png output path".into());
+    }
     Ok(Options {
         machine,
         palettes: palettes.ok_or("--palettes is required")?,
         name: name.ok_or("--name is required")?,
         directory: Path::new(directory.ok_or("-o is required")?),
         force,
+        preview,
+        watch,
         inputs,
         sprite_size: sprite_size.map_or(Ok((8, 8)), |value| image_size("--sprite-size", value))?,
         block_size: block_size
@@ -164,7 +191,48 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
     let input_paths: Vec<_> = std::iter::once(options.palettes)
         .chain(options.inputs.iter().map(|&(path, _)| path))
         .collect();
-    let fail = |refusal| report_failure(&options, &input_paths, refusal);
+    if !options.watch {
+        return convert_once(&options, &input_paths, options.force);
+    }
+
+    let snapshot = || {
+        input_paths
+            .iter()
+            .map(|path| stamp(path))
+            .collect::<Vec<_>>()
+    };
+    let mut previous = snapshot();
+    let mut installed = false;
+    loop {
+        match convert_once(&options, &input_paths, installed || options.force) {
+            Ok(()) => installed = true,
+            Err(error) if !installed && error.0 != exit::INPUT && error.0 != exit::BUILD => {
+                return Err(error);
+            }
+            Err((_, message)) => eprintln!("build198x tiles: {message}"),
+        }
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let current = snapshot();
+            if current != previous {
+                previous = current;
+                break;
+            }
+        }
+    }
+}
+
+fn stamp(path: &str) -> Option<(Option<SystemTime>, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+fn convert_once(
+    options: &Options<'_>,
+    input_paths: &[&str],
+    force: bool,
+) -> Result<(), (u8, String)> {
+    let fail = |refusal| report_failure(options, input_paths, refusal);
     let read_failure = |source: &str, reason| {
         fail(Refusal {
             kind: ErrorKind::Input,
@@ -215,6 +283,15 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
     };
     let result =
         tiles::convert_with_assets(&project, &assets, options.sprite_size).map_err(fail)?;
+    let preview = options
+        .preview
+        .map(|path| {
+            render_preview(options, &images, &result)
+                .and_then(|image| png(&image))
+                .map(|bytes| (path, bytes))
+                .map_err(|message| (exit::BUILD, message))
+        })
+        .transpose()?;
     let mut converted = result.conversion;
     converted.outputs.push(Output {
         name: REPORT.into(),
@@ -223,8 +300,11 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
     install(
         options.directory,
         &converted.outputs,
-        &input_paths,
-        options.force,
+        input_paths,
+        force,
+        preview
+            .as_ref()
+            .map(|(path, bytes)| (*path, bytes.as_slice())),
     )
     .map_err(|error| (exit::OUTPUT, error))?;
     if let Some(sprites) = result.sprites {
@@ -256,12 +336,76 @@ fn report_failure(options: &Options<'_>, inputs: &[&str], refusal: Refusal) -> (
             bytes: report.as_bytes().to_vec(),
         };
         // Keep the report from a prior successful set intact.
-        if install(options.directory, &[file], inputs, false).is_err() {
+        if options.watch || install(options.directory, &[file], inputs, false, None).is_err() {
             message.push('\n');
             message.push_str(report.trim_end());
         }
     }
     (code, message)
+}
+
+fn render_preview(
+    options: &Options<'_>,
+    sources: &[RgbaImage],
+    result: &tiles::AssetConversion,
+) -> Result<RgbaImage, String> {
+    let file = |name| {
+        result
+            .conversion
+            .outputs
+            .iter()
+            .find(|output| output.name == name)
+            .map(|output| output.bytes.as_slice())
+            .ok_or_else(|| format!("missing converted output {name}"))
+    };
+    let native = NativeTiles::read(
+        options.machine,
+        file(format!("{}.chr", options.name))?,
+        file(format!("{}.pal", options.name))?,
+    )
+    .map_err(|error| error.to_string())?;
+    let first_screen = options.inputs.iter().find_map(|(_, kind)| match kind {
+        SourceKind::Background(InputKind::Screen(name)) => Some(*name),
+        _ => None,
+    });
+    let first_block =
+        options
+            .inputs
+            .iter()
+            .zip(sources)
+            .find_map(|((_, kind), image)| match kind {
+                SourceKind::Blocks(name) => Some((*name, image.width())),
+                _ => None,
+            });
+    let preview = if let Some(name) = first_screen {
+        native.screen(name, file(format!("{name}.nam"))?)
+    } else if let (Some((name, width)), Some(block)) = (first_block, result.blocks.first()) {
+        native.blocks(
+            name,
+            file(format!("{name}.blk"))?,
+            block.size,
+            width / block.size.0,
+        )
+    } else if let Some(sprites) = &result.sprites {
+        native.sprites(sprites, 0)
+    } else {
+        native.patterns(0)
+    };
+    preview.map_err(|error| error.to_string())
+}
+
+fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+    image::ImageEncoder::write_image(
+        encoder,
+        image.as_raw(),
+        image.width(),
+        image.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .map_err(|error| format!("cannot encode PNG: {error}"))?;
+    Ok(bytes)
 }
 
 fn load_png(path: &str) -> Result<RgbaImage, String> {
@@ -298,35 +442,63 @@ impl Drop for Staging {
     }
 }
 
-fn install(directory: &Path, files: &[Output], inputs: &[&str], force: bool) -> Result<(), String> {
+fn check_output(path: &Path, inputs: &[&str], force: bool) -> Result<bool, String> {
+    if aliases_input(path, inputs) {
+        return Err(format!("output {} aliases an input", path.display()));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if force && metadata.is_file() => Ok(true),
+        Ok(metadata) if metadata.is_file() => {
+            Err(format!("{} already exists; use --force", path.display()))
+        }
+        Ok(_) => Err(format!("{} is not a regular output file", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+    }
+}
+
+fn make_staging(path: PathBuf) -> Result<Staging, String> {
+    fs::create_dir(&path)
+        .map_err(|error| format!("cannot stage outputs in {}: {error}", path.display()))?;
+    Ok(Staging { path, keep: false })
+}
+
+fn stage_preview(path: &Path, bytes: &[u8]) -> Result<Staging, String> {
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let id = crate::TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let staging = make_staging(parent.join(format!(
+        ".build198x-tiles-preview-{}-{id}",
+        std::process::id()
+    )))?;
+    fs::File::create_new(staging.path.join("preview"))
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| format!("cannot stage {}: {error}", path.display()))?;
+    Ok(staging)
+}
+
+fn install(
+    directory: &Path,
+    files: &[Output],
+    inputs: &[&str],
+    force: bool,
+    preview: Option<(&Path, &[u8])>,
+) -> Result<(), String> {
     fs::create_dir_all(directory)
         .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
-    let staging = directory.join(".build198x-tiles-staging");
-    fs::create_dir(&staging)
-        .map_err(|error| format!("cannot stage outputs in {}: {error}", staging.display()))?;
-    let mut staging = Staging {
-        path: staging,
-        keep: false,
-    };
-
-    let mut existing = Vec::with_capacity(files.len());
-    for file in files {
-        let path = directory.join(&file.name);
-        if aliases_input(&path, inputs) {
-            return Err(format!("output {} aliases an input", path.display()));
-        }
-        let exists = match fs::symlink_metadata(&path) {
-            Ok(metadata) if force && metadata.is_file() => true,
-            Ok(metadata) if metadata.is_file() => {
-                return Err(format!("{} already exists; use --force", path.display()));
-            }
-            Ok(_) => return Err(format!("{} is not a regular output file", path.display())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(format!("cannot inspect {}: {error}", path.display())),
-        };
-        existing.push(exists);
-    }
-
+    let mut staging = make_staging(directory.join(".build198x-tiles-staging"))?;
+    let existing = files
+        .iter()
+        .map(|file| check_output(&directory.join(&file.name), inputs, force))
+        .collect::<Result<Vec<_>, _>>()?;
+    let preview = preview
+        .map(|(path, bytes)| {
+            check_output(path, inputs, force)?;
+            stage_preview(path, bytes).map(|stage| (path, stage))
+        })
+        .transpose()?;
     let new = staging.path.join("new");
     let old = staging.path.join("old");
     for path in [&new, &old] {
@@ -343,9 +515,20 @@ fn install(directory: &Path, files: &[Output], inputs: &[&str], force: bool) -> 
         }
     }
 
-    for (index, file) in files.iter().enumerate() {
-        let path = directory.join(&file.name);
-        if let Err(error) = fs::rename(new.join(&file.name), &path) {
+    let targets = files
+        .iter()
+        .map(|file| (new.join(&file.name), directory.join(&file.name)));
+    let last = preview
+        .as_ref()
+        .map(|(path, stage)| (stage.path.join("preview"), path.to_path_buf()));
+    for (index, (source, path)) in targets.chain(last).enumerate() {
+        // With no overwrite permission, install only if the target is still free.
+        let installed = if force || index < files.len() {
+            fs::rename(&source, &path)
+        } else {
+            fs::hard_link(&source, &path)
+        };
+        if let Err(error) = installed {
             let mut message = format!("cannot install {}: {error}", path.display());
             for (previous, &existed) in files[..index].iter().zip(&existing).rev() {
                 let target = directory.join(&previous.name);
@@ -505,12 +688,17 @@ fn usage() -> String {
     format!(
         "usage: build198x tiles --machine nintendo-nes --palettes <file>\n\
          \x20      [--font <png>:<chars>]... [--screen <png>]... [--blocks <png>]... [--block-size WxH]\n\
-         \x20      [--sprites <png>]... [--sprite-size 8x8|8x16] -o <dir> --name <name> [--force]\n\n\
+         \x20      [--sprites <png>]... [--sprite-size 8x8|8x16] -o <dir> --name <name>\n\
+         \x20      [--preview <path.png>] [--watch] [--force]\n\
+         \x20  or: {}\n\n\
          Fonts use one 8x8 cell per character. Screens are 256x240 pixels.\n\
          Blocks default to 16x16. Larger blocks group 16x16 records, each with its own palette.\n\
          Sprite sheets use 8x8 cells by default. Alpha must be 0 or 255.\n\
          Palettes declare bg0-bg3 and sp0-sp3, with the same backdrop in each.\n\
-         Outputs are .chr, .nam, .blk, .pal, .inc and report.json.\n\n{}",
+         Outputs are .chr, .nam, .blk, .pal, .inc and report.json.\n\
+         Preview renders the first screen, block sheet, sprite sheet or the background pattern bank, in that order.\n\
+         Watch rebuilds on input changes and keeps the last good outputs on refusal.\n\n{}",
+        decode::USAGE,
         exit::POINTER
     )
 }

@@ -163,3 +163,87 @@ impl Layout {
         }
     }
 }
+
+impl Layout {
+    pub(super) fn decode_patterns(
+        self,
+        bytes: &[u8],
+        capacity: u16,
+        banks: u8,
+    ) -> Result<Vec<nes::Tile>, String> {
+        match self {
+            Self::Nes => {
+                let expected = usize::from(capacity) * usize::from(banks) * 16;
+                if bytes.len() != expected {
+                    return Err(format!(
+                        "expected {expected} bytes of CHR data, got {}",
+                        bytes.len()
+                    ));
+                }
+                let (tiles, _) = bytes.as_chunks::<16>();
+                Ok(tiles.iter().map(nes::decode_tile).collect())
+            }
+            #[cfg(test)]
+            Self::MasterSystem => Err("this layout does not decode pattern banks".into()),
+        }
+    }
+
+    pub(super) fn decode_map(self, bytes: &[u8]) -> Result<Vec<(u16, u8)>, String> {
+        match self {
+            Self::Nes => {
+                let data = bytes.try_into().map_err(|_| {
+                    format!("expected a 1024-byte nametable, got {} bytes", bytes.len())
+                })?;
+                let (tiles, palettes) = nes::decode_nametable(data);
+                Ok(tiles
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, tile)| (u16::from(tile), palettes[index / 64][index % 32 / 2]))
+                    .collect())
+            }
+            #[cfg(test)]
+            Self::MasterSystem => Err("this layout does not decode nametables".into()),
+        }
+    }
+
+    pub(super) fn decode_blocks(self, bytes: &[u8]) -> Result<Vec<([u16; 4], u8)>, String> {
+        match self {
+            Self::Nes => {
+                let (records, remainder) = bytes.as_chunks::<5>();
+                if !remainder.is_empty() {
+                    return Err("expected complete five-byte block records".into());
+                }
+                records
+                    .iter()
+                    .map(|&record| {
+                        let (tiles, palette) = nes::decode_block(record);
+                        if palette > 3 {
+                            return Err(format!("invalid block palette {palette}"));
+                        }
+                        Ok((tiles.map(u16::from), palette))
+                    })
+                    .collect()
+            }
+            #[cfg(test)]
+            Self::MasterSystem => Err("this layout does not decode block records".into()),
+        }
+    }
+
+    pub(super) fn decode_palettes(self, bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+        match self {
+            Self::Nes => {
+                let data = bytes.try_into().map_err(|_| {
+                    format!(
+                        "expected a 32-byte palette image, got {} bytes",
+                        bytes.len()
+                    )
+                })?;
+                let colours = nes::decode_palettes(data);
+                nes::encode_palettes(&colours).map_err(|error| error.to_string())?;
+                Ok(colours.into_iter().map(Vec::from).collect())
+            }
+            #[cfg(test)]
+            Self::MasterSystem => Err("this layout does not decode palette images".into()),
+        }
+    }
+}
