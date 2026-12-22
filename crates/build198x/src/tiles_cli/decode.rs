@@ -13,6 +13,18 @@ pub(super) const USAGE: &str = "build198x tiles decode --machine nintendo-nes --
      \x20      [--screen <file.nam>]... [--blocks <file.blk>]...\n\
      \x20      [--block-size WxH] [--block-columns N] -o <dir> [--force]";
 
+pub(super) fn usage() -> String {
+    format!(
+        "usage: {USAGE}\n\n\
+         Read an 8 KiB CHR image and 32 bytes of palette RAM. Write palettes.txt and PNGs.\n\
+         Screens use their native nametables. Blocks take a logical size and column count.\n\
+         Blocks default to 16x16 and one column. All block inputs share these settings.\n\
+         Without maps, write background.png and sprites.png using bg0 and sp0.\n\
+         Use --force to replace existing files.\n\n{}",
+        exit::POINTER
+    )
+}
+
 struct Options<'a> {
     machine: &'a str,
     chr: &'a str,

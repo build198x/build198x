@@ -42,12 +42,14 @@ enum SourceKind<'a> {
 }
 
 pub(super) fn command(args: &[String]) -> ExitCode {
+    let decoding = args.first().is_some_and(|arg| arg == "decode");
+    let usage = || if decoding { decode::usage() } else { usage() };
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         println!("{}", usage());
         return ExitCode::SUCCESS;
     }
 
-    let result = if args.first().is_some_and(|arg| arg == "decode") {
+    let result = if decoding {
         decode::run(&args[1..])
     } else {
         parse(args)
@@ -691,13 +693,16 @@ fn usage() -> String {
          \x20      [--sprites <png>]... [--sprite-size 8x8|8x16] -o <dir> --name <name>\n\
          \x20      [--preview <path.png>] [--watch] [--force]\n\
          \x20  or: {}\n\n\
-         Fonts use one 8x8 cell per character. Screens are 256x240 pixels.\n\
+         Give at least one image. Each image flag can be repeated.\n\
+         Fonts use one 8x8 cell per character in reading order. Screens are 256x240 pixels.\n\
          Blocks default to 16x16. Larger blocks group 16x16 records, each with its own palette.\n\
          Sprite sheets use 8x8 cells by default. Alpha must be 0 or 255.\n\
-         Palettes declare bg0-bg3 and sp0-sp3, with the same backdrop in each.\n\
+         Declare bg0-bg3 and sp0-sp3 as NES colour numbers. Use the same backdrop in each.\n\
+         Pixels must match the declared colours under the emu198x-v1 palette.\n\
          Outputs are .chr, .nam, .blk, .pal, .inc and report.json.\n\
          Preview renders the first screen, block sheet, sprite sheet or the background pattern bank, in that order.\n\
-         Watch rebuilds on input changes and keeps the last good outputs on refusal.\n\n{}",
+         Watch rebuilds on input changes and keeps the last good outputs on refusal.\n\
+         Use --force to replace existing files on the first build. Stop watching with Ctrl+C.\n\n{}",
         decode::USAGE,
         exit::POINTER
     )
