@@ -24,7 +24,8 @@ impl Layout {
 
     pub(super) fn patterns(
         self,
-        tiles: &[Vec<u8>],
+        background: &[Vec<u8>],
+        sprites: &[Vec<u8>],
         capacity: u16,
         banks: u8,
     ) -> Result<Vec<u8>, String> {
@@ -33,19 +34,32 @@ impl Layout {
             #[cfg(test)]
             Self::MasterSystem => 32,
         };
-        let total = usize::from(capacity) * usize::from(banks) * bytes_per_tile;
+        let bank_size = usize::from(capacity) * bytes_per_tile;
+        let total = usize::from(banks) * bank_size;
         let mut bytes = Vec::with_capacity(total);
-        for tile in tiles {
-            let rows = tile.as_chunks::<8>();
-            let rows: &[[u8; 8]; 8] = rows.0.try_into().map_err(|_| "expected an 8x8 tile")?;
-            match self {
-                Self::Nes => {
-                    bytes.extend(nes::encode_tile(rows).map_err(|error| error.to_string())?)
-                }
-                #[cfg(test)]
-                Self::MasterSystem => {
-                    use format198x_sega_master_system_tiles as sms;
-                    bytes.extend(sms::encode_tile(rows).map_err(|error| error.to_string())?);
+        for (offset, cells) in [(0, background), (bank_size, sprites)] {
+            if cells.is_empty() {
+                continue;
+            }
+            bytes.resize(offset, 0);
+            for cell in cells {
+                // A tall cell contains two consecutive whole tiles, top first.
+                let (tiles, []) = cell.as_chunks::<64>() else {
+                    return Err("expected whole 8x8 tiles".into());
+                };
+                for tile in tiles {
+                    let rows = std::array::from_fn(|y| std::array::from_fn(|x| tile[y * 8 + x]));
+                    match self {
+                        Self::Nes => bytes
+                            .extend(nes::encode_tile(&rows).map_err(|error| error.to_string())?),
+                        #[cfg(test)]
+                        Self::MasterSystem => {
+                            use format198x_sega_master_system_tiles as sms;
+                            bytes.extend(
+                                sms::encode_tile(&rows).map_err(|error| error.to_string())?,
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -95,6 +109,38 @@ impl Layout {
                 }
                 Ok(output)
             }
+        }
+    }
+
+    pub(super) fn blocks(
+        self,
+        map: &[Entry],
+        regions: &[RegionPalette],
+        columns: u32,
+    ) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Nes => {
+                let mut bytes = Vec::with_capacity(regions.len() * 5);
+                let columns = columns as usize;
+                for region in regions {
+                    let x = (region.region.x / 8) as usize;
+                    let y = (region.region.y / 8) as usize;
+                    let top = y * columns + x;
+                    let bottom = top + columns;
+                    let mut tiles = [0; 4];
+                    for (tile, index) in tiles.iter_mut().zip([top, top + 1, bottom, bottom + 1]) {
+                        *tile = nes::encode_map_entry(map[index].tile)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    bytes.extend(
+                        nes::encode_block(tiles, region.palette)
+                            .map_err(|error| error.to_string())?,
+                    );
+                }
+                Ok(bytes)
+            }
+            #[cfg(test)]
+            Self::MasterSystem => Err("this profile has no native block records".into()),
         }
     }
 

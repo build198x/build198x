@@ -1,12 +1,19 @@
 //! Palette declarations, exact RGB matching, and the region tie-break.
 
-use super::{ErrorKind, Input, NearestColour, Profile, Refusal, Region};
+use super::{ErrorKind, NearestColour, Profile, Refusal, Region};
 use image::{Rgba, RgbaImage};
 use mediaspec198x::Rgb;
 
 pub(super) struct Palettes {
     pub(super) codes: Vec<Vec<u8>>,
-    background: Vec<Vec<Rgb>>,
+    rgb: Vec<Vec<Rgb>>,
+    first_sprite: usize,
+}
+
+pub(super) struct PaletteSet<'a> {
+    codes: &'a [Vec<u8>],
+    rgb: &'a [Vec<Rgb>],
+    sprite: bool,
 }
 
 impl Palettes {
@@ -87,9 +94,8 @@ impl Palettes {
                 }
             }
         }
-        let background = codes
+        let rgb = codes
             .iter()
-            .take(usize::from(profile.background_palettes))
             .map(|codes| {
                 codes
                     .iter()
@@ -97,35 +103,76 @@ impl Palettes {
                     .collect()
             })
             .collect();
-        Ok(Self { codes, background })
+        Ok(Self {
+            codes,
+            rgb,
+            first_sprite: usize::from(profile.background_palettes),
+        })
     }
 
-    pub(super) fn choose(&self, input: &Input<'_>, region: Region) -> Result<u8, Refusal> {
-        let all = (1 << self.background.len()) - 1;
+    pub(super) fn background(&self) -> PaletteSet<'_> {
+        PaletteSet {
+            codes: &self.codes[..self.first_sprite],
+            rgb: &self.rgb[..self.first_sprite],
+            sprite: false,
+        }
+    }
+
+    pub(super) fn sprites(&self) -> PaletteSet<'_> {
+        PaletteSet {
+            codes: &self.codes[self.first_sprite..],
+            rgb: &self.rgb[self.first_sprite..],
+            sprite: true,
+        }
+    }
+}
+
+impl PaletteSet<'_> {
+    pub(super) fn choose(
+        &self,
+        source: &str,
+        pixels: &RgbaImage,
+        region: Region,
+    ) -> Result<u8, Refusal> {
+        let all = (1 << self.rgb.len()) - 1;
         let mut candidates = all;
         for y in region.y..region.y + region.height {
             for x in region.x..region.x + region.width {
-                let pixel = input.pixels.get_pixel(x, y);
+                let pixel = pixels.get_pixel(x, y);
                 let rgb = pixel_rgb(pixel);
                 let refusal =
-                    |reason| Refusal::new(ErrorKind::Build, input.source, reason).at(x, y, region);
-                if pixel[3] != 255 {
-                    return Err(refusal("background pixels must be opaque"));
+                    |reason| Refusal::new(ErrorKind::Build, source, reason).at(x, y, region);
+                match (self.sprite, pixel[3]) {
+                    (_, 255) => {}
+                    (true, 0) => continue,
+                    (true, _) => {
+                        return Err(refusal("sprite pixels must be opaque or fully transparent"));
+                    }
+                    (false, _) => return Err(refusal("background pixels must be opaque")),
                 }
                 let matching = self
-                    .background
+                    .rgb
                     .iter()
                     .enumerate()
                     .fold(0, |mask, (slot, colours)| {
-                        mask | (u32::from(colours.contains(&rgb)) << slot)
+                        mask | (u32::from(colours[usize::from(self.sprite)..].contains(&rgb))
+                            << slot)
                     });
                 let valid = candidates & matching;
                 if valid == 0 {
-                    let mut error = if matching == 0 {
-                        refusal("pixel colour is absent from the declared background palettes")
-                    } else {
-                        refusal("no single declared background palette covers this region")
+                    let reason = match (self.sprite, matching == 0) {
+                        (true, true) => {
+                            "opaque pixel colour is absent from the visible sprite palette entries"
+                        }
+                        (true, false) => "no single declared sprite palette covers this cell",
+                        (false, true) => {
+                            "pixel colour is absent from the declared background palettes"
+                        }
+                        (false, false) => {
+                            "no single declared background palette covers this region"
+                        }
                     };
+                    let mut error = refusal(reason);
                     error.nearest = self.nearest(rgb, if matching == 0 { all } else { candidates });
                     return Err(error);
                 }
@@ -136,23 +183,29 @@ impl Palettes {
     }
 
     pub(super) fn index_tile(&self, image: &RgbaImage, palette: u8, region: Region) -> Vec<u8> {
-        let colours = &self.background[usize::from(palette)];
+        let colours = &self.rgb[usize::from(palette)];
+        let first = usize::from(self.sprite);
         let mut indices = Vec::with_capacity((region.width * region.height) as usize);
         for y in region.y..region.y + region.height {
             for x in region.x..region.x + region.width {
-                let rgb = pixel_rgb(image.get_pixel(x, y));
-                let index = colours
+                let pixel = image.get_pixel(x, y);
+                if self.sprite && pixel[3] == 0 {
+                    indices.push(0);
+                    continue;
+                }
+                let rgb = pixel_rgb(pixel);
+                let index = colours[first..]
                     .iter()
                     .position(|&colour| colour == rgb)
                     .expect("the selected palette covers every pixel in the tile");
-                indices.push(index as u8);
+                indices.push((first + index) as u8);
             }
         }
         indices
     }
 
     fn nearest(&self, rgb: Rgb, mask: u32) -> Option<NearestColour> {
-        self.background
+        self.rgb
             .iter()
             .enumerate()
             .filter(|(slot, _)| mask & (1 << slot) != 0)
@@ -161,6 +214,7 @@ impl Palettes {
                     .iter()
                     .copied()
                     .zip(colours.iter().copied())
+                    .skip(usize::from(self.sprite))
                     .map(move |(colour, rgb)| NearestColour {
                         palette: slot as u8,
                         colour,

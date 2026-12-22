@@ -8,7 +8,8 @@ use std::process::ExitCode;
 
 use build198x::convert::normalise::MAX_PIXELS;
 use build198x::tiles::{
-    self, ErrorKind, Input, InputKind, Output, Project, Refusal, Region, Report,
+    self, Asset, AssetKind, BlockReport, ErrorKind, Input, InputKind, Output, Project, Refusal,
+    Region, Report, SpriteReport,
 };
 use image::{ImageFormat, ImageReader, RgbaImage};
 
@@ -22,7 +23,16 @@ struct Options<'a> {
     name: &'a str,
     directory: &'a Path,
     force: bool,
-    inputs: Vec<(&'a str, InputKind<'a>)>,
+    inputs: Vec<(&'a str, SourceKind<'a>)>,
+    sprite_size: (u32, u32),
+    block_size: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Copy)]
+enum SourceKind<'a> {
+    Background(InputKind<'a>),
+    Blocks(&'a str),
+    Sprites,
 }
 
 pub(super) fn command(args: &[String]) -> ExitCode {
@@ -52,6 +62,8 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     let mut name = None;
     let mut directory = None;
     let mut force = false;
+    let mut sprite_size = None;
+    let mut block_size = None;
     let mut inputs = Vec::new();
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
@@ -64,7 +76,9 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
             "--palettes" => Some(&mut palettes),
             "--name" => Some(&mut name),
             "-o" => Some(&mut directory),
-            "--font" | "--screen" => None,
+            "--sprite-size" => Some(&mut sprite_size),
+            "--block-size" => Some(&mut block_size),
+            "--font" | "--screen" | "--blocks" | "--sprites" => None,
             _ => return Err(format!("unknown argument {flag:?}")),
         };
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -72,31 +86,20 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
             if set.replace(value).is_some() {
                 return Err(format!("{flag} may only be set once"));
             }
-        } else if flag == "--font" {
-            // Skip a drive prefix when looking for the image/characters separator.
-            let start = if value.as_bytes().get(1) == Some(&b':')
-                && matches!(value.as_bytes().get(2), Some(b'/' | b'\\'))
-            {
-                2
-            } else {
-                0
-            };
-            let separator = value[start..]
-                .find(':')
-                .map(|i| i + start)
-                .ok_or("--font needs <png>:<chars>")?;
-            let (path, chars) = value.split_at(separator);
-            let chars = &chars[1..];
-            if path.is_empty() || chars.is_empty() {
-                return Err("--font needs <png>:<chars>".into());
-            }
-            inputs.push((path, InputKind::Font(chars)));
         } else {
-            let stem = Path::new(value)
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .ok_or("--screen needs a named PNG")?;
-            inputs.push((value, InputKind::Screen(stem)));
+            let input = match flag {
+                "--font" => {
+                    let (path, chars) = font_arg(value)?;
+                    (path, SourceKind::Background(InputKind::Font(chars)))
+                }
+                "--sprites" => (value, SourceKind::Sprites),
+                "--blocks" => (value, SourceKind::Blocks(image_stem(value)?)),
+                _ => (
+                    value,
+                    SourceKind::Background(InputKind::Screen(image_stem(value)?)),
+                ),
+            };
+            inputs.push(input);
         }
     }
     let machine = machine.ok_or("--machine is required")?;
@@ -104,7 +107,9 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
         return Err(format!("unsupported tile machine {machine:?}"));
     }
     if inputs.is_empty() {
-        return Err("give at least one --font or --screen".into());
+        return Err(
+            "give at least one --font or --screen, or a --blocks or --sprites sheet".into(),
+        );
     }
     Ok(Options {
         machine,
@@ -113,7 +118,46 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
         directory: Path::new(directory.ok_or("-o is required")?),
         force,
         inputs,
+        sprite_size: sprite_size.map_or(Ok((8, 8)), |value| image_size("--sprite-size", value))?,
+        block_size: block_size
+            .map(|value| image_size("--block-size", value))
+            .transpose()?,
     })
+}
+
+fn font_arg(value: &str) -> Result<(&str, &str), String> {
+    // Skip a drive prefix when looking for the image/characters separator.
+    let start = if value.as_bytes().get(1) == Some(&b':')
+        && matches!(value.as_bytes().get(2), Some(b'/' | b'\\'))
+    {
+        2
+    } else {
+        0
+    };
+    let separator = value[start..]
+        .find(':')
+        .map(|i| i + start)
+        .ok_or("--font needs <png>:<chars>")?;
+    let (path, chars) = value.split_at(separator);
+    let chars = &chars[1..];
+    if path.is_empty() || chars.is_empty() {
+        return Err("--font needs <png>:<chars>".into());
+    }
+    Ok((path, chars))
+}
+
+fn image_stem(path: &str) -> Result<&str, String> {
+    Path::new(path)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("expected a named PNG, got {path:?}"))
+}
+
+fn image_size(flag: &str, value: &str) -> Result<(u32, u32), String> {
+    value
+        .split_once(['x', 'X'])
+        .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
+        .ok_or_else(|| format!("{flag} needs a size in WxH form"))
 }
 
 fn run(options: Options<'_>) -> Result<(), (u8, String)> {
@@ -138,16 +182,30 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
         .iter()
         .map(|(path, _)| load_png(path).map_err(|error| read_failure(path, error)))
         .collect::<Result<_, _>>()?;
-    let inputs: Vec<_> = options
-        .inputs
-        .iter()
-        .zip(&images)
-        .map(|(&(source, kind), pixels)| Input {
-            source,
-            pixels,
-            kind,
-        })
-        .collect();
+    let mut inputs = Vec::new();
+    let mut assets = Vec::new();
+    for (&(source, kind), pixels) in options.inputs.iter().zip(&images) {
+        match kind {
+            SourceKind::Background(kind) => inputs.push(Input {
+                source,
+                pixels,
+                kind,
+            }),
+            SourceKind::Blocks(name) => assets.push(Asset {
+                source,
+                pixels,
+                kind: AssetKind::Blocks {
+                    name,
+                    size: options.block_size,
+                },
+            }),
+            SourceKind::Sprites => assets.push(Asset {
+                source,
+                pixels,
+                kind: AssetKind::Sprites,
+            }),
+        }
+    }
     let project = Project {
         machine: options.machine,
         name: options.name,
@@ -155,10 +213,12 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
         palettes: &palettes,
         inputs: &inputs,
     };
-    let mut converted = tiles::convert(&project).map_err(fail)?;
+    let result =
+        tiles::convert_with_assets(&project, &assets, options.sprite_size).map_err(fail)?;
+    let mut converted = result.conversion;
     converted.outputs.push(Output {
         name: REPORT.into(),
-        bytes: report_json(&converted.report).into_bytes(),
+        bytes: report_json(&converted.report, &result.blocks, result.sprites.as_ref()).into_bytes(),
     });
     install(
         options.directory,
@@ -167,6 +227,12 @@ fn run(options: Options<'_>) -> Result<(), (u8, String)> {
         options.force,
     )
     .map_err(|error| (exit::OUTPUT, error))?;
+    if let Some(sprites) = result.sprites {
+        println!(
+            "{} of {} sprite tiles used",
+            sprites.tiles_used, sprites.tile_capacity
+        );
+    }
     println!(
         "{} of {} background tiles used; wrote {}",
         converted.report.background_tiles,
@@ -311,7 +377,7 @@ fn geometry(region: Region) -> String {
     )
 }
 
-fn report_json(report: &Report) -> String {
+fn report_json(report: &Report, blocks: &[BlockReport], sprites: Option<&SpriteReport>) -> String {
     let mut out = format!(
         "{{\n  \"machine\": \"{}\",\n  \"interpretation\": \"{}\",\n  \"palettes\": {:?},\n  \"background_tiles\": {},\n  \"background_capacity\": {},\n  \"inputs\": [",
         report.machine,
@@ -343,8 +409,70 @@ fn report_json(report: &Report) -> String {
         }
         out.push_str("]}");
     }
-    out.push_str("\n  ],\n  \"refusals\": []\n}\n");
+    out.push_str("\n  ],");
+    if !blocks.is_empty() {
+        out.push_str("\n  \"blocks\": [");
+        for (index, block) in blocks.iter().enumerate() {
+            if index != 0 {
+                out.push(',');
+            }
+            let (width, height) = block.size;
+            let (record_width, record_height) = block.record_size;
+            write!(
+                out,
+                "\n    {{\"name\": \"{}\", \"width\": {width}, \"height\": {height}, \"record_width\": {record_width}, \"record_height\": {record_height}, \"count\": {}, \"records_per_block\": {}}}",
+                json_escape(&block.name), block.blocks, block.records_per_block,
+            ).expect("writing to a String succeeds");
+        }
+        out.push_str("\n  ],");
+    }
+    if let Some(sprites) = sprites {
+        write_sprite_report(&mut out, sprites).expect("writing to a String succeeds");
+    }
+    out.push_str("\n  \"refusals\": []\n}\n");
     out
+}
+
+fn write_sprite_report(out: &mut String, report: &SpriteReport) -> std::fmt::Result {
+    let (width, height) = report.cell_size;
+    write!(
+        out,
+        "\n  \"sprites\": {{\"width\": {width}, \"height\": {height}, \"pattern_bank\": {}, \"tiles_used\": {}, \"tile_capacity\": {}, \"per_scanline\": {}, \"per_screen\": {}, \"sheets\": [",
+        report.pattern_bank,
+        report.tiles_used,
+        report.tile_capacity,
+        report.per_scanline,
+        report.per_screen
+    )?;
+    for (index, sheet) in report.sheets.iter().enumerate() {
+        if index != 0 {
+            out.push(',');
+        }
+        write!(
+            out,
+            "\n    {{\"source\": \"{}\", \"added_tiles\": {}, \"merged_tiles\": {}, \"cells\": [",
+            json_escape(&sheet.source),
+            sheet.added_tiles,
+            sheet.merged_tiles,
+        )?;
+        for (index, cell) in sheet.cells.iter().enumerate() {
+            if index != 0 {
+                out.push_str(", ");
+            }
+            write!(
+                out,
+                "{{\"region\": {}, \"tile\": {}, \"palette\": {}, \"flip_horizontal\": {}, \"flip_vertical\": {}}}",
+                geometry(cell.region),
+                cell.tile,
+                cell.palette,
+                cell.flip_horizontal,
+                cell.flip_vertical,
+            )?;
+        }
+        out.push_str("]}");
+    }
+    out.push_str("\n  ]},");
+    Ok(())
 }
 
 fn refusal_json(refusal: &Refusal) -> String {
@@ -376,11 +504,13 @@ fn refusal_json(refusal: &Refusal) -> String {
 fn usage() -> String {
     format!(
         "usage: build198x tiles --machine nintendo-nes --palettes <file>\n\
-         \x20      [--font <png>:<chars>]... [--screen <png>]... -o <dir> --name <name> [--force]\n\n\
-         Convert opaque PNGs into one shared NES background tile bank.\n\
+         \x20      [--font <png>:<chars>]... [--screen <png>]... [--blocks <png>]... [--block-size WxH]\n\
+         \x20      [--sprites <png>]... [--sprite-size 8x8|8x16] -o <dir> --name <name> [--force]\n\n\
          Fonts use one 8x8 cell per character. Screens are 256x240 pixels.\n\
+         Blocks default to 16x16. Larger blocks group 16x16 records, each with its own palette.\n\
+         Sprite sheets use 8x8 cells by default. Alpha must be 0 or 255.\n\
          Palettes declare bg0-bg3 and sp0-sp3, with the same backdrop in each.\n\
-         Outputs are .chr, .nam, .pal, .inc and report.json.\n\n{}",
+         Outputs are .chr, .nam, .blk, .pal, .inc and report.json.\n\n{}",
         exit::POINTER
     )
 }
