@@ -91,6 +91,8 @@ use build198x::format::{art_studio, ilbm, koala, scr};
 use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 
+mod tiles_cli;
+
 /// Monotonic counter making temp-file names unique within the process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -136,6 +138,7 @@ fn main() -> ExitCode {
         }
         Some((cmd, rest)) => match cmd.as_str() {
             "image" => image_command(rest),
+            "tiles" => tiles_cli::command(rest),
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
             "basic" => basic_command(rest),
@@ -2373,6 +2376,7 @@ fn top_usage() -> String {
          \x20 {name} image lint <image.png>... --machine <id> [--mask <mask.png>] [--size WxH]\n\
          \x20 {name} image sprite <art.png> --machine <id> -o <name> [--mask <mask.png>] [--frame WxH]\n\
          \x20 {name} image descale <art.png> -o <out.png> [--scale N|XxY | --size WxH]\n\
+         \x20 {name} tiles --machine <id> --palettes <file> --screen <art.png> -o <dir> --name <name>\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
          \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
