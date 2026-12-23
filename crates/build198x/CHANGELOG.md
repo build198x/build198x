@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/build198x/build198x/compare/build198x-v0.8.5...build198x-v0.9.0) - 2026-12-23
+
+### Added
+
+- *(tape)* show a loading screen while a BBC Micro tape loads
+- *(tape)* put BBC Micro machine code on a tape
+
+### Dependencies
+
+- *(deps)* move to the Spectrum TAP crate that refuses overlong blocks
+
 ## [0.8.5](https://github.com/build198x/build198x/compare/build198x-v0.8.4...build198x-v0.8.5) - 2026-12-23
 
 ### Added
