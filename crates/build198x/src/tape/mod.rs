@@ -4,9 +4,10 @@
 //! each machine has its own module, named by manufacturer and system as the
 //! format crates are (`decisions/module-and-crate-naming.md`).
 
+pub mod acorn_bbc_micro;
 pub mod amstrad_cpc;
 pub mod sinclair_zx_spectrum;
 
 /// The machine ids `build198x tape --machine` accepts, as `mediaspec198x`
 /// and `build198x basic` spell them.
-pub const MACHINES: &[&str] = &["amstrad-cpc", "sinclair-zx-spectrum"];
+pub const MACHINES: &[&str] = &["acorn-bbc-micro", "amstrad-cpc", "sinclair-zx-spectrum"];

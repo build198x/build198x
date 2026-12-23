@@ -45,6 +45,14 @@ build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 -o gam
 
 The program must lie within 64–45311, the RAM the firmware frees for it. `--entry` starts it somewhere other than its first byte, and `--speed 2000` halves the time the data takes to load. First consumer: Code198x's Naptime.
 
+On the BBC Micro (`--machine acorn-bbc-micro`) it writes a `.uef` of one machine-code file, as the machine's own `*SAVE` records it. `*RUN GAME` loads and starts it, and so does `*RUN ""`:
+
+```sh
+build198x tape --machine acorn-bbc-micro --code game.bin --load-address 6400 --name GAME -o game.uef
+```
+
+The program must lie within 3584–31743 (`&0E00`–`&7BFF`), between the system's workspace and the MODE 7 screen. If the machine has a disc filing system, type `*TAPE` first. A program that finishes should go back to BASIC with `*BASIC`: after `*RUN` from tape, returning with `RTS` leaves BASIC reporting an error, even for a file the BBC saved itself. For a BASIC listing, use [`build198x basic`](#basic-listings).
+
 Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), and [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md).
 
 ## Install
