@@ -1,6 +1,7 @@
 # Decision: the tape master — `build198x tape` masters composed cassettes, starting with the Spectrum
 
-**Status:** Built (2026-11-07, build198x/build198x#60). Placement settled in
+**Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60) and the
+Amstrad CPC (2026-12-23, build198x/build198x#189). Placement settled in
 Build198x by the umbrella record
 the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
@@ -55,12 +56,41 @@ Named future consumers, *not* opened by this record: TZX with turbo or custom
 loaders, multiload, 128K paging, and other machines' tapes. Each fires its own
 gate when real.
 
+## The Amstrad CPC (2026-12-23)
+
+The CPC's gate opened with **Naptime**, the first game planned for the machine
+(Code198x). It existed only as a replacement start-up ROM, so it could not run
+on a real CPC.
+
+`--machine amstrad-cpc` writes one machine-code file to a `.cdt`. There is no
+BASIC loader, because the CPC doesn't need one: `RUN"` on a machine-code file
+clears the machine, loads it and jumps to the entry address in its header.
+
+**The format is the firmware's own.** Its layout is in Amstrad's *CPC464
+Firmware* manual (1984), chapter 8. The gaps and trailer were measured from a
+tape the CPC464 ROM saved in MAME, and the unit tests hold that tape's headers
+and CRCs. Bit lengths are the plain 2:1 ratio, without the extra stretching the
+ROM applies to suit its recording circuit.
+
+**The limits are the firmware's too.** `MC BOOT PROGRAM` frees &0040 to &B0FF
+(section 12.3). A program filling that range exactly loads with every byte
+correct through the CPC464 ROM in Emu198x and MAME.
+
+**The seam with Asm198x.** This tape holds one program and nothing else, which
+the family's seam decision first gave to Asm198x. It was amended on 2026-12-23
+to let a tape master take a lone program as its simplest case, so a loading
+screen or a second file can join it later without changing tools. Asm198x still
+owns the tape options its reference assemblers have: PasmoNext 0.1.3 writes the
+same kind of tape with `--cdt`, so Asm198x should gain that option too.
+
 ## Scope fence
 
-In: Spectrum TAP composition through Format198x's TAP and BASIC crates, the
-generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K and
-16K models. Out until their own gates fire: TZX, turbo loaders, multiload, copy
-protection, 128K, and other machines' tape formats.
+In, for the Spectrum: TAP composition through Format198x's TAP and BASIC
+crates, the generated stock-ROM loader, authored loaders, SCREEN$ + CODE
+payloads, 48K and 16K models. In, for the CPC: one machine-code file at 1000 or
+2000 baud. Out until their own gates fire: Spectrum TZX, turbo loaders,
+multiload, copy protection, 128K, CPC loading screens and BASIC loaders, and
+other machines' tape formats.
 
 ## Settled ownership
 
@@ -69,7 +99,8 @@ The seam splits by composition
 A tape whose content is the assembled program and nothing else, including the
 pasmo `--tapbas`-parity stub, is an Asm198x *framing*. Once a second artifact
 joins (a loading screen, an authored loader, another program), it is
-*mastering*, owned here. The tape master ingests a raw binary and its load
+*mastering*, owned here. A tape master may also take a lone program, as the CPC's
+does (amended 2026-12-23). The tape master ingests a raw binary and its load
 address, with no dependency on Asm198x's tape serialiser. Byte layouts stay in
 Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
