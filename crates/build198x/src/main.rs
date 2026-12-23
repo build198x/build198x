@@ -91,6 +91,7 @@ use build198x::format::{art_studio, ilbm, koala, scr};
 use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 
+mod dfs_cli;
 mod hdf_cli;
 mod tiles_cli;
 
@@ -142,6 +143,7 @@ fn main() -> ExitCode {
             "tiles" => tiles_cli::command(rest),
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
+            "dfs" => dfs_cli::command(rest),
             "hdf" => hdf_cli::command(rest),
             "basic" => basic_command(rest),
             "plus3" => plus3_command(rest),
@@ -2406,6 +2408,7 @@ fn top_usage() -> String {
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix]\n\
          \x20 {name} plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>\n\
+         \x20 {name} dfs --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.ssd>\n\
          \x20 {name} tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} --version\n\
          \x20 {name} --help\n\n\
@@ -3915,28 +3918,9 @@ fn tape_command(args: &[String]) -> ExitCode {
             if speed.is_some() {
                 return fail("--speed is for the Amstrad CPC", exit::USAGE);
             }
-            let screen = match (screen, screen_mode, palette) {
-                (None, None, None) => None,
-                (None, _, _) => {
-                    return fail("--screen-mode and --palette need --screen", exit::USAGE);
-                }
-                (Some(path), mode, palette) => {
-                    let mode = mode
-                        .and_then(|m| m.parse().ok())
-                        .and_then(build198x::tape::acorn_bbc_micro::Mode::from_number);
-                    let Some(mode) = mode else {
-                        return fail("--screen needs --screen-mode 0 to 7", exit::USAGE);
-                    };
-                    let palette: Result<Vec<u8>, _> = palette
-                        .iter()
-                        .flat_map(|p| p.split(','))
-                        .map(str::parse)
-                        .collect();
-                    let Ok(palette) = palette else {
-                        return fail("--palette is colours 0 to 15, as in 0,1,3,7", exit::USAGE);
-                    };
-                    Some((path, mode, palette))
-                }
+            let screen = match bbc_screen_options(screen, screen_mode, palette) {
+                Ok(screen) => screen,
+                Err(message) => return fail(message, exit::USAGE),
             };
             return bbc_tape(code, load, entry, output, name, screen, force, fmt);
         }
@@ -3994,7 +3978,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     let screen_name = screen_name.unwrap_or("screen");
 
     let inputs: Vec<&str> = [Some(code), screen, basic].into_iter().flatten().collect();
-    if let Err((message, code)) = check_tape_output(out, "tap", &inputs, force) {
+    if let Err((message, code)) = check_master_output(out, "tap", &inputs, force) {
         return fail(message, code);
     }
 
@@ -4107,9 +4091,38 @@ fn tape_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Refuse a tape output with the wrong extension, one that is also an input,
+/// A BBC Micro loading screen as the command line gives it: its file, mode and
+/// palette.
+type BbcScreen<'a> = (&'a str, build198x::tape::acorn_bbc_micro::Mode, Vec<u8>);
+
+/// Read `--screen`, `--screen-mode` and `--palette` together.
+fn bbc_screen_options<'a>(
+    screen: Option<&'a str>,
+    mode: Option<&str>,
+    palette: Option<&str>,
+) -> Result<Option<BbcScreen<'a>>, &'static str> {
+    let Some(path) = screen else {
+        return match (mode, palette) {
+            (None, None) => Ok(None),
+            _ => Err("--screen-mode and --palette need --screen"),
+        };
+    };
+    let mode = mode
+        .and_then(|m| m.parse().ok())
+        .and_then(build198x::tape::acorn_bbc_micro::Mode::from_number)
+        .ok_or("--screen needs --screen-mode 0 to 7")?;
+    let palette: Result<Vec<u8>, _> = palette
+        .iter()
+        .flat_map(|p| p.split(','))
+        .map(str::parse)
+        .collect();
+    let palette = palette.map_err(|_| "--palette is colours 0 to 15, as in 0,1,3,7")?;
+    Ok(Some((path, mode, palette)))
+}
+
+/// Refuse a tape or disc output with the wrong extension, one that is also an input,
 /// or one that already exists without `--force`.
-fn check_tape_output(
+fn check_master_output(
     out: &Path,
     extension: &str,
     inputs: &[&str],
@@ -4122,6 +4135,7 @@ fn check_tape_output(
         let message = match extension {
             "cdt" => "output must have a .cdt extension",
             "uef" => "output must have a .uef extension",
+            "ssd" => "output must have a .ssd extension",
             _ => "output must have a .tap extension",
         };
         return Err((message, exit::USAGE));
@@ -4158,7 +4172,7 @@ fn cpc_tape(
         ExitCode::from(code)
     };
     let out = Path::new(output);
-    if let Err((message, code)) = check_tape_output(out, "cdt", &[code], force) {
+    if let Err((message, code)) = check_master_output(out, "cdt", &[code], force) {
         return fail(message, code);
     }
     let payload = match std::fs::read(code) {
@@ -4219,7 +4233,7 @@ fn bbc_tape(
     entry: Option<u16>,
     output: &str,
     name: Option<&str>,
-    screen: Option<(&str, build198x::tape::acorn_bbc_micro::Mode, Vec<u8>)>,
+    screen: Option<BbcScreen<'_>>,
     force: bool,
     fmt: AdfFormat,
 ) -> ExitCode {
@@ -4232,7 +4246,7 @@ fn bbc_tape(
     let inputs: Vec<&str> = std::iter::once(code)
         .chain(screen.as_ref().map(|(path, _, _)| *path))
         .collect();
-    if let Err((message, code)) = check_tape_output(out, "uef", &inputs, force) {
+    if let Err((message, code)) = check_master_output(out, "uef", &inputs, force) {
         return fail(message, code);
     }
     let payload = match std::fs::read(code) {

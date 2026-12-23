@@ -35,6 +35,7 @@ version = "0.9.0"
 dependencies = [
  "build198x-image-lint",
  "format198x-acorn-bbc-micro-bas",
+ "format198x-acorn-dfs",
  "format198x-acorn-uef",
  "format198x-amstrad-cpc-cassette",
  "format198x-amstrad-cpc-dsk",
@@ -177,6 +178,12 @@ name = "format198x-acorn-bbc-micro-bas"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02e3566cfe033c8e261af0ed3e6b664e34aab2a67adb4b821f209f0da30aa81b"
+
+[[package]]
+name = "format198x-acorn-dfs"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3310cbd100822520ffd8dc24288f72e45108c2c1541331d7181e46a586590487"
 
 [[package]]
 name = "format198x-acorn-uef"

@@ -28,15 +28,15 @@ const BLOCK_LENGTH: usize = 256;
 
 /// The top half of each address in the header. It sends the file to the BBC
 /// Micro's own memory, not to a second processor's (OSBYTE 130).
-const IO_PROCESSOR: u32 = 0xffff_0000;
+pub(crate) const IO_PROCESSOR: u32 = 0xffff_0000;
 
 /// The load and execution addresses BASIC II's `SAVE` gives a program.
 const BASIC_LOAD: u32 = IO_PROCESSOR | 0x0e00;
-const BASIC_EXECUTION: u32 = IO_PROCESSOR | 0x8023;
+pub(crate) const BASIC_EXECUTION: u32 = IO_PROCESSOR | 0x8023;
 
 /// The names the loader looks for.
-const SCREEN_NAME: &str = "SCREEN";
-const CODE_NAME: &str = "CODE";
+pub(crate) const SCREEN_NAME: &str = "SCREEN";
+pub(crate) const CODE_NAME: &str = "CODE";
 
 /// A screen mode's memory and colours (*The Advanced User Guide for the BBC
 /// Micro*, 1983).
@@ -202,7 +202,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     })
 }
 
-fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
+pub(crate) fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
     let (mode, length) = (screen.mode, screen.data.len());
     if length != mode.length() && length != mode.shown {
         let shown = if mode.shown == mode.length() {
@@ -236,9 +236,9 @@ fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
 }
 
 /// The BASIC program that shows the screen and starts the program. `VDU 23,1,0`
-/// hides the cursor, and `*OPT 1,0` stops the tape system printing over the
-/// picture.
-fn loader(screen: &Screen<'_>) -> String {
+/// hides the cursor, and `*OPT 1,0` stops the filing system, tape or disc,
+/// printing over the picture.
+pub(crate) fn loader(screen: &Screen<'_>) -> String {
     let mut lines = vec![
         format!("MODE {}", screen.mode.number),
         "VDU 23,1,0;0;0;0;".to_owned(),
