@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/build198x/build198x/compare/build198x-adf-v0.10.1...build198x-adf-v0.11.0) - 2026-12-23
+
+### Added
+
+- [**breaking**] stop building packages for Intel Macs
+
 ## [0.10.1](https://github.com/build198x/build198x/compare/build198x-adf-v0.10.0...build198x-adf-v0.10.1) - 2026-12-23
 
 ### Fixed

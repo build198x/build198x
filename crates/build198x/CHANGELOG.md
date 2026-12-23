@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/build198x/build198x/compare/build198x-v0.10.1...build198x-v0.11.0) - 2026-12-23
+
+### Added
+
+- *(d64)* make a C64 disk that starts its program
+
 ## [0.10.1](https://github.com/build198x/build198x/compare/build198x-v0.10.0...build198x-v0.10.1) - 2026-12-23
 
 ### Fixed
