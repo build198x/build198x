@@ -112,15 +112,23 @@ That follows the manual, and hasn't been tried with a second processor.
 reporting an error. A file the ROM saved itself does the same, so it isn't the
 tape. Programs should finish with `*BASIC`.
 
+**A loading screen adds a generated BASIC loader.** It selects the mode, hides
+the cursor, sets any palette given, turns tape messages off with `*OPT 1,0` so
+nothing prints over the picture, then loads the screen and runs the program. The
+program may load over the loader, because `*RUN` never goes back to it, but it
+must fit below the screen. The tool takes screen memory as it is. It doesn't
+convert pictures.
+
 ## Scope fence
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
 the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
 and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud. In,
-for the BBC Micro: one machine-code file at 1200 baud. Out until their own gates
-fire: Spectrum TZX, turbo loaders, multiload, copy protection, 128K, loading
-screens and BASIC loaders for the CPC and BBC Micro, 300 baud, locked files, and
-other machines' tape formats.
+for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
+screen and its generated loader. Out until their own gates fire: Spectrum TZX,
+turbo loaders, multiload, copy protection, 128K, loading screens and BASIC
+loaders for the CPC, authored loaders for the BBC Micro, 300 baud, locked files,
+and other machines' tape formats.
 
 ## Settled ownership
 

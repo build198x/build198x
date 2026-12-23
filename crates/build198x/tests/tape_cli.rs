@@ -363,6 +363,41 @@ fn a_bbc_tape_reports_what_went_onto_it() {
 }
 
 #[test]
+fn a_bbc_loading_screen_goes_between_a_loader_and_the_program() {
+    let f = Fixture::new("bbc-screen");
+    std::fs::write(f.0.join("screen.bin"), [0x5a; 10240]).expect("screen");
+    let screen = ["--screen", "screen.bin", "--screen-mode", "5"];
+    let out = bbc(
+        &f,
+        &[&screen[..], &["--palette", "0,4,6,7", "--format", "json"]].concat(),
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8(out.stdout).expect("UTF-8");
+    assert!(report.contains("\"screen_mode\":5"), "{report}");
+    let tape = f.read("out.uef");
+    let at = |name: &[u8]| tape.windows(name.len()).position(|w| w == name);
+    let order = [at(b"*out\0"), at(b"*SCREEN\0"), at(b"*CODE\0")];
+    assert!(order.iter().all(Option::is_some) && order.is_sorted());
+
+    for (extra, code) in [
+        (vec!["--screen", "screen.bin"], 2),
+        (vec!["--screen-mode", "5"], 2),
+        (vec!["--palette", "0,4"], 2),
+        (vec!["--screen", "screen.bin", "--screen-mode", "8"], 2),
+        (vec!["--screen", "screen.bin", "--screen-mode", "2"], 3),
+        (vec!["--screen", "absent.bin", "--screen-mode", "5"], 3),
+        ([&screen[..], &["--palette", "0,4"]].concat(), 2),
+        ([&screen[..], &["--palette", "red"]].concat(), 2),
+    ] {
+        let out = bbc(&f, &[&["--force"], extra.as_slice()].concat());
+        assert_eq!(out.status.code(), Some(code), "{extra:?}: {}", stderr(&out));
+    }
+    assert_eq!(f.read("out.uef"), tape);
+    let out = cpc(&f, &["--screen-mode", "1"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+}
+
+#[test]
 fn bbc_refusals_leave_an_existing_tape_alone() {
     let f = Fixture::new("bbc-refuse");
     assert!(bbc(&f, &[]).status.success());

@@ -53,6 +53,15 @@ build198x tape --machine acorn-bbc-micro --code game.bin --load-address 6400 --n
 
 The program must lie within 3584–31743 (`&0E00`–`&7BFF`), between the system's workspace and the MODE 7 screen. If the machine has a disc filing system, type `*TAPE` first. A program that finishes should go back to BASIC with `*BASIC`: after `*RUN` from tape, returning with `RTS` leaves BASIC reporting an error, even for a file the BBC saved itself. For a BASIC listing, use [`build198x basic`](#basic-listings).
 
+`--screen` adds a loading screen, and a BASIC loader that shows it. Start that tape with `CHAIN ""`:
+
+```sh
+build198x tape --machine acorn-bbc-micro --code game.bin --load-address 6400 --name GAME \
+  --screen title.bin --screen-mode 5 --palette 0,4,6,7 -o game.uef
+```
+
+The picture is the mode's own screen memory: 20,480 bytes in modes 0 to 2, 10,240 in modes 4 and 5, and 1,000 in MODE 7. `--palette` gives a colour from 0 to 15 for each of the mode's colours. The program must then fit below the screen, which leaves about 8.5 KB in modes 0 to 2 and 18.5 KB in modes 4 and 5. A bigger picture also takes longer: at 1200 baud, 20 KB is about four and a half minutes of tape.
+
 Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), and [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md).
 
 ## Install
