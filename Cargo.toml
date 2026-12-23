@@ -76,7 +76,7 @@ tap = "build198x/homebrew-tap"
 # .github/workflows/publish-homebrew.yml is the built-in job plus a rebase and
 # retry around the push.
 publish-jobs = ["./publish-homebrew"]
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 pr-run-mode = "plan"
 # Checked generation and required pre-host receipts: decisions/producer-source-locks.md
 allow-dirty = ["ci"]

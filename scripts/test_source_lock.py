@@ -294,7 +294,7 @@ class ProducerTests(unittest.TestCase):
         artifact = {
             "package": PACKAGES[0],
             "version": "1.0.0",
-            "target": TARGETS[0],
+            "target": "aarch64-apple-darwin",
             "archive": "archive.tar.xz",
             "archive_sha256": sha(b"archive"),
             "executable_sha256": sha(b"executable"),
@@ -457,7 +457,6 @@ class WorkflowTests(unittest.TestCase):
         for runner, expected in [
             ("macos-14", "macos-15"),
             ("macos-15", "macos-15"),
-            ("macos-15-intel", "macos-15-intel"),
             ("ubuntu-22.04", "ubuntu-22.04"),
             ("ubuntu-22.04-arm", "ubuntu-22.04-arm"),
             ("windows-2022", "windows-2022"),
@@ -656,9 +655,12 @@ class SigningTests(unittest.TestCase):
         complete = {name: "set" for name in SIGNING_SECRETS}
         developer = {"BUILD198X_MACOS_SIGNING": "developer-id"}
         self.assertEqual(
-            signing_mode(TARGETS[0], {**developer, **complete}), "developer-id"
+            signing_mode("aarch64-apple-darwin", {**developer, **complete}),
+            "developer-id",
         )
-        self.assertEqual(signing_mode(TARGETS[2], {**developer, **complete}), "none")
+        self.assertEqual(
+            signing_mode("x86_64-unknown-linux-gnu", {**developer, **complete}), "none"
+        )
         for name in SIGNING_SECRETS:
             for missing in ({}, {name: ""}, {name: "  "}):
                 partial = {k: v for k, v in complete.items() if k != name}
@@ -668,12 +670,16 @@ class SigningTests(unittest.TestCase):
                         ValueError, f"missing signing secret {name}"
                     ),
                 ):
-                    signing_mode(TARGETS[0], {**developer, **partial, **missing})
+                    signing_mode(
+                        "aarch64-apple-darwin", {**developer, **partial, **missing}
+                    )
         with self.assertRaisesRegex(ValueError, "unknown macOS signing mode"):
-            signing_mode(TARGETS[0], {"BUILD198X_MACOS_SIGNING": "anything"})
+            signing_mode(
+                "aarch64-apple-darwin", {"BUILD198X_MACOS_SIGNING": "anything"}
+            )
 
     def test_signing_repacks_and_moves_every_checksum(self) -> None:
-        for target in TARGETS[:2]:
+        for target in ["aarch64-apple-darwin"]:
             with self.subTest(target=target):
                 dist = self.root / target
                 plan = plan_for(target)
@@ -716,7 +722,7 @@ class SigningTests(unittest.TestCase):
                 self.assertEqual(len(archive_records(after, target, dist)), 2)
 
     def test_signing_refuses_a_stale_checksum(self) -> None:
-        target = TARGETS[0]
+        target = "aarch64-apple-darwin"
         dist = self.root / "stale"
         plan = plan_for(target)
         write_archives(dist, target, plan)
@@ -730,7 +736,7 @@ class SigningTests(unittest.TestCase):
             sign_archives(manifest, target, dist, "adhoc", fake_signer)
 
     def test_formulae_and_sums_must_name_the_real_archives(self) -> None:
-        target = TARGETS[0]
+        target = "aarch64-apple-darwin"
         dist = self.root / "formulae"
         plan = plan_for(target)
         write_archives(dist, target, plan)
@@ -761,13 +767,13 @@ class SigningTests(unittest.TestCase):
 
     def test_windows_needs_sums_but_no_formula_entry(self) -> None:
         # Homebrew has no Windows build, so dist's formulae never name the zip.
-        target = TARGETS[4]
+        target = "x86_64-pc-windows-msvc"
         dist = self.root / "windows"
         plan = plan_for(target)
         write_archives(dist, target, plan)
         for name in PACKAGES:
             (dist / f"{name}.rb").write_text(
-                f'class Fixture < Formula\n  url "https://example.invalid/{name}-{TARGETS[2]}.tar.xz"\n'
+                f'class Fixture < Formula\n  url "https://example.invalid/{name}-x86_64-unknown-linux-gnu.tar.xz"\n'
                 f'  sha256 "{"0" * 64}"\nend\n'
             )
         real = {a: sha((dist / a).read_bytes()) for a in plan["artifacts"]}

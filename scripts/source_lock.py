@@ -26,7 +26,6 @@ from typing import Any
 
 TARGETS = (
     "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
@@ -125,11 +124,12 @@ def package_set(plan: dict[str, Any], target: str) -> list[dict[str, str]]:
 
 def binary_target(data: bytes) -> str:
     if data[:4] == b"\x7fELF" and data[4:6] == b"\x02\x01":
-        return {62: TARGETS[2], 183: TARGETS[3]}[struct.unpack_from("<H", data, 18)[0]]
+        return {
+            62: "x86_64-unknown-linux-gnu",
+            183: "aarch64-unknown-linux-gnu",
+        }[struct.unpack_from("<H", data, 18)[0]]
     if data[:4] == b"\xcf\xfa\xed\xfe":
-        return {0x100000C: TARGETS[0], 0x1000007: TARGETS[1]}[
-            struct.unpack_from("<I", data, 4)[0]
-        ]
+        return {0x100000C: "aarch64-apple-darwin"}[struct.unpack_from("<I", data, 4)[0]]
     if data[:2] == b"MZ":
         offset = struct.unpack_from("<I", data, 0x3C)[0]
         require(data[offset : offset + 4] == b"PE\x00\x00", "invalid PE signature")
@@ -137,7 +137,7 @@ def binary_target(data: bytes) -> str:
             struct.unpack_from("<H", data, offset + 4)[0] == 0x8664,
             "unsupported PE architecture",
         )
-        return TARGETS[4]
+        return "x86_64-pc-windows-msvc"
     raise ValueError("unknown executable architecture")
 
 

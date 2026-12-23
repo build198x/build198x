@@ -83,8 +83,8 @@ Each tool opened on a named concrete need (the demand gate): see [`decisions/dem
 
 Every route below installs the full `build198x`. The ADF-only tool follows.
 
-**macOS or Linux, with Homebrew** (Apple Silicon or Intel Macs, ARM64 or
-x86-64 Linux):
+**macOS or Linux, with Homebrew** (Apple Silicon Macs, ARM64 or x86-64
+Linux):
 
 ```sh
 brew install build198x/tap/build198x
@@ -112,7 +112,6 @@ has one archive per system, each with a `.sha256` file to check it against:
 |---|---|
 | Windows, x64 | `build198x-x86_64-pc-windows-msvc.zip` |
 | macOS, Apple Silicon | `build198x-aarch64-apple-darwin.tar.xz` |
-| macOS, Intel | `build198x-x86_64-apple-darwin.tar.xz` |
 | Linux, x86-64 | `build198x-x86_64-unknown-linux-gnu.tar.xz` |
 | Linux, ARM64 | `build198x-aarch64-unknown-linux-gnu.tar.xz` |
 
@@ -120,6 +119,10 @@ Unpack it and move `build198x` (`build198x.exe` on Windows) into a folder on
 your `PATH`. The macOS binaries are signed with a Developer ID and notarised by
 Apple. Run a downloaded binary from Terminal: macOS won't open a downloaded
 command-line binary from Finder, however it is signed.
+
+**Intel Macs.** [0.10.1](https://github.com/build198x/build198x/releases/tag/build198x-v0.10.1)
+is the last version with an Intel Mac package. You can still build newer
+versions from source, but we don't test them on Intel.
 
 Check it works with `build198x --version`.
 

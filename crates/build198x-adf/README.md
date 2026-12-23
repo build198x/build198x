@@ -15,7 +15,10 @@ With Homebrew on macOS or Linux:
 brew install build198x/tap/build198x-adf
 ```
 
-Supports ARM64 and x86-64 Linux, Apple Silicon and Intel macOS.
+Supports ARM64 and x86-64 Linux, and macOS on Apple Silicon.
+[0.10.1](https://github.com/build198x/build198x/releases/tag/build198x-adf-v0.10.1)
+is the last version with an Intel Mac package. You can still build newer
+versions from source, but we don't test them on Intel.
 
 The macOS binaries on the [Releases page](https://github.com/build198x/build198x/releases)
 are signed with a Developer ID and notarised by Apple. Run a downloaded binary
