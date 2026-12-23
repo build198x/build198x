@@ -228,3 +228,92 @@ fn refusals_keep_inputs_and_any_existing_output() {
     assert_eq!(f.read("out.tap"), original);
     assert_eq!(f.read("code.bin"), [0x3e, 0x02, 0xd3, 0xfe, 0x18, 0xfe]);
 }
+
+/// The CPC invocation, writing `out.cdt`, plus `extra`.
+fn cpc(f: &Fixture, extra: &[&str]) -> Output {
+    let mut args = vec!["--machine", "amstrad-cpc", "--code", "code.bin"];
+    args.extend_from_slice(&["--load-address", "16384", "-o", "out.cdt"]);
+    args.extend_from_slice(extra);
+    f.run(&args)
+}
+
+#[test]
+fn rebuilds_the_committed_cpc_example() {
+    let example = common::fixtures().join("tape").join("cpc-border");
+    let f = Fixture::new("cpc-example");
+    std::fs::copy(example.join("border.bin"), f.0.join("code.bin")).expect("copy");
+    let out = cpc(&f, &["--name", "border"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        f.read("out.cdt"),
+        std::fs::read(example.join("border.cdt")).expect("committed tape"),
+        "the tape master's output changed; regenerate the example only if that was intended"
+    );
+}
+
+#[test]
+fn a_cpc_tape_reports_what_went_onto_it() {
+    let f = Fixture::new("cpc-report");
+    let out = cpc(&f, &["--entry", "16386", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8(out.stdout).expect("UTF-8");
+    for field in [
+        "\"machine\":\"amstrad-cpc\"",
+        "\"format\":\"amstrad-cpc-cdt\"",
+        "\"name\":\"OUT\"",
+        "\"baud\":1000",
+        "\"blocks\":1",
+        "\"code_length\":6",
+        "\"entry\":16386",
+    ] {
+        assert!(report.contains(field), "{field} missing from {report}");
+    }
+    let tape = f.read("out.cdt");
+    assert!(tape.starts_with(b"ZXTape!\x1a"));
+    assert!(cpc(&f, &["--entry", "16386", "--force"]).status.success());
+    assert_eq!(f.read("out.cdt"), tape, "the same inputs, the same tape");
+}
+
+#[test]
+fn cpc_refusals_leave_an_existing_tape_alone() {
+    let f = Fixture::new("cpc-refuse");
+    assert!(cpc(&f, &[]).status.success());
+    let original = f.read("out.cdt");
+    assert_eq!(cpc(&f, &[]).status.code(), Some(5), "needs --force");
+    for (extra, code) in [
+        (vec!["--entry", "40000"], 2),
+        (vec!["--name", "longer than sixteen"], 2),
+        (vec!["--speed", "3000"], 2),
+        (vec!["--border", "1"], 2),
+        (vec!["--screen", "code.bin"], 2),
+    ] {
+        let out = cpc(&f, &[&["--force"], extra.as_slice()].concat());
+        assert_eq!(out.status.code(), Some(code), "{extra:?}: {}", stderr(&out));
+    }
+    for (code, load, output, status) in [
+        ("code.bin", "45307", "out.cdt", 4),
+        ("code.bin", "63", "out.cdt", 4),
+        ("absent.bin", "16384", "out.cdt", 3),
+        ("out.cdt", "16384", "out.cdt", 5),
+        ("code.bin", "16384", "out.tap", 2),
+    ] {
+        let out = f.run(&[
+            "--machine",
+            "amstrad-cpc",
+            "--code",
+            code,
+            "--load-address",
+            load,
+            "-o",
+            output,
+            "--force",
+        ]);
+        assert_eq!(out.status.code(), Some(status), "{code} at {load}");
+    }
+    assert_eq!(f.read("out.cdt"), original);
+    assert_eq!(
+        f.master(&["--speed", "2000"]).status.code(),
+        Some(2),
+        "--speed is the CPC's"
+    );
+}

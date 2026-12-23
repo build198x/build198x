@@ -3741,32 +3741,41 @@ fn plus3_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-const TAPE_USAGE: &str = "build198x tape — master a tape: loader, loading screen and program
+const TAPE_USAGE: &str = "build198x tape — master a program onto a tape its machine loads
 
 usage:
-  build198x tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [options]
+  build198x tape --machine <id> --code <code.bin> --load-address <decimal> -o <out> [options]
 
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
+  amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it
 
 On the Spectrum the loader is generated: it sets the colours, CLEARs below the CODE, loads the
 screen and the CODE, and calls the entry. --basic replaces it with your own
 listing, used as written; the loader options below then do not apply.
 
-options:
-  --entry <decimal>        address the loader calls (default: the load address)
+On the CPC the program must lie within 64-45311, the RAM the firmware frees.
+
+options for both:
+  --entry <decimal>        address the program starts at (default: the load address)
+  --name <name>            tape name (default: the output file's stem); on the
+                           Spectrum it names the loader block
+  --format text|json       report format (default: text)
+  --force                  replace an existing output file
+
+Spectrum options:
   --screen <screen.scr>    6912-byte loading screen (default: a test card)
   --basic <loader.bas>     your own loader instead of the generated one
   --model 48k|16k          Spectrum model, which sets the top of RAM (default: 48k)
   --border|--paper|--ink <0-7>   generated loader colours (default: 0)
-  --name <name>            loader block name (default: the output file's stem)
   --code-name <name>       CODE block name (default: --name)
   --screen-name <name>     screen block name (default: screen)
-  --format text|json       report format (default: text)
-  --force                  replace an existing output file";
 
-/// `build198x tape --machine <id>` — master a loader, a loading screen and a
-/// program onto one tape. The Spectrum is the only machine so far.
+CPC options:
+  --speed 1000|2000        baud; 2000 halves the wait (default: 1000)";
+
+/// `build198x tape --machine <id>` — master a program onto a tape, with a
+/// loader and a loading screen on the Spectrum.
 /// Exit codes follow the shared table ([`exit`]); each build error's kind
 /// picks its code.
 fn tape_command(args: &[String]) -> ExitCode {
@@ -3781,7 +3790,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     let (mut code, mut load, mut output, mut entry, mut screen, mut basic) =
         (None, None, None, None, None, None);
     let (mut model, mut name, mut code_name, mut screen_name) = (None, None, None, None);
-    let mut machine = None;
+    let (mut machine, mut speed) = (None, None);
     let (mut border, mut paper, mut ink) = (None, None, None);
     let mut force = false;
     let mut i = 0;
@@ -3810,6 +3819,7 @@ fn tape_command(args: &[String]) -> ExitCode {
             "--border" => &mut border,
             "--paper" => &mut paper,
             "--ink" => &mut ink,
+            "--speed" => &mut speed,
             other => {
                 return fail(
                     &format!("unknown argument `{other}`\n\n{TAPE_USAGE}"),
@@ -3865,6 +3875,32 @@ fn tape_command(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
+    if machine == "amstrad-cpc" {
+        let spectrum_only = [
+            ("--screen", screen),
+            ("--basic", basic),
+            ("--model", model),
+            ("--code-name", code_name),
+            ("--screen-name", screen_name),
+            ("--border", border),
+            ("--paper", paper),
+            ("--ink", ink),
+        ];
+        if let Some((flag, _)) = spectrum_only.iter().find(|(_, given)| given.is_some()) {
+            return fail(&format!("{flag} is for the Spectrum"), exit::USAGE);
+        }
+        let speed = match speed {
+            None => build198x::tape::amstrad_cpc::Speed::default(),
+            Some(id) => match build198x::tape::amstrad_cpc::Speed::from_id(id) {
+                Some(speed) => speed,
+                None => return fail("--speed must be 1000 or 2000", exit::USAGE),
+            },
+        };
+        return cpc_tape(code, load, entry, output, name, speed, force, fmt);
+    }
+    if speed.is_some() {
+        return fail("--speed is for the Amstrad CPC", exit::USAGE);
+    }
     let model = match model {
         None => build198x::tape::sinclair_zx_spectrum::Model::K48,
         Some(id) => match build198x::tape::sinclair_zx_spectrum::Model::from_id(id) {
@@ -3898,12 +3934,6 @@ fn tape_command(args: &[String]) -> ExitCode {
     };
 
     let out = Path::new(output);
-    if !out
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("tap"))
-    {
-        return fail("output must have a .tap extension", exit::USAGE);
-    }
     let stem = out
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -3912,17 +3942,9 @@ fn tape_command(args: &[String]) -> ExitCode {
     let code_name = code_name.map_or_else(|| name.clone(), str::to_owned);
     let screen_name = screen_name.unwrap_or("screen");
 
-    // Canonical paths catch aliases and symlinks, as in `plus3`.
     let inputs: Vec<&str> = [Some(code), screen, basic].into_iter().flatten().collect();
-    if let Ok(canonical) = out.canonicalize()
-        && inputs
-            .iter()
-            .any(|p| Path::new(p).canonicalize().is_ok_and(|p| p == canonical))
-    {
-        return fail("output aliases an input", exit::OUTPUT);
-    }
-    if out.symlink_metadata().is_ok() && !force {
-        return fail("output already exists (use --force)", exit::OUTPUT);
+    if let Err((message, code)) = check_tape_output(out, "tap", &inputs, force) {
+        return fail(message, code);
     }
 
     let payload = match std::fs::read(code) {
@@ -4029,6 +4051,108 @@ fn tape_command(args: &[String]) -> ExitCode {
             },
             payload.len(),
             model.id().to_uppercase(),
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// Refuse a tape output with the wrong extension, one that is also an input,
+/// or one that already exists without `--force`.
+fn check_tape_output(
+    out: &Path,
+    extension: &str,
+    inputs: &[&str],
+    force: bool,
+) -> Result<(), (&'static str, u8)> {
+    if !out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    {
+        let message = match extension {
+            "cdt" => "output must have a .cdt extension",
+            _ => "output must have a .tap extension",
+        };
+        return Err((message, exit::USAGE));
+    }
+    // Canonical paths catch aliases and symlinks, as in `plus3`.
+    if let Ok(canonical) = out.canonicalize()
+        && inputs
+            .iter()
+            .any(|p| Path::new(p).canonicalize().is_ok_and(|p| p == canonical))
+    {
+        return Err(("output aliases an input", exit::OUTPUT));
+    }
+    if out.symlink_metadata().is_ok() && !force {
+        return Err(("output already exists (use --force)", exit::OUTPUT));
+    }
+    Ok(())
+}
+
+/// The Amstrad CPC half of `build198x tape`: one machine-code file.
+#[allow(clippy::too_many_arguments)]
+fn cpc_tape(
+    code: &str,
+    load_address: u16,
+    entry: Option<u16>,
+    output: &str,
+    name: Option<&str>,
+    speed: build198x::tape::amstrad_cpc::Speed,
+    force: bool,
+    fmt: AdfFormat,
+) -> ExitCode {
+    use build198x::tape::amstrad_cpc::{NAME_LENGTH, Options, build};
+    let fail = |message: &str, code| {
+        eprintln!("build198x tape: {message}");
+        ExitCode::from(code)
+    };
+    let out = Path::new(output);
+    if let Err((message, code)) = check_tape_output(out, "cdt", &[code], force) {
+        return fail(message, code);
+    }
+    let payload = match std::fs::read(code) {
+        Ok(v) => v,
+        Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
+    };
+    // A name taken from the file is cut to fit; one asked for is not.
+    let stem: String = out
+        .file_stem()
+        .map(|s| s.to_string_lossy().chars().take(NAME_LENGTH).collect())
+        .unwrap_or_default();
+    let built = match build(&Options {
+        code: &payload,
+        load_address,
+        entry,
+        name: name.unwrap_or(&stem),
+        speed,
+    }) {
+        Ok(v) => v,
+        Err(e) => return fail(&e.message, basic_error_code(e.kind)),
+    };
+    if let Err(e) = write_atomic(out, &built.bytes) {
+        return fail(&e.to_string(), exit::OUTPUT);
+    }
+    if fmt == AdfFormat::Json {
+        println!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"amstrad-cpc\",\"format\":\"amstrad-cpc-cdt\",\"bytes\":{},\"name\":\"{}\",\"baud\":{},\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{}}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            built.bytes.len(),
+            json_escape(&built.name),
+            speed.baud(),
+            built.blocks,
+            payload.len(),
+            built.entry,
+        );
+    } else {
+        println!(
+            "{output}: {} bytes; \"{}\", CODE {} bytes at {load_address} in {} block{}, started at {} ({} baud)",
+            built.bytes.len(),
+            built.name,
+            payload.len(),
+            built.blocks,
+            if built.blocks == 1 { "" } else { "s" },
+            built.entry,
+            speed.baud(),
         );
     }
     ExitCode::SUCCESS

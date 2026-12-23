@@ -12,7 +12,7 @@ build198x adf    create <out.adf> [flags]                  # files + directories
 build198x adf    <program> -o <out.adf>                    # hunk executable → bootable Amiga disk
 build198x basic  <in.bas> --machine <id> -o <out>          # numbered BASIC listing → tape or PRG
 build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a listing against its listed form
-build198x tape   --machine <id> --code <bin> --load-address <n> -o <out.tap>  # loader + loading screen + program → one tape
+build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 ```
 
 ## The tools
@@ -35,7 +35,15 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, or a BBC Micro `.uef` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
-**`tape`** — masters a loader, a loading screen and a program onto one tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). A program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
+**`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
+
+On the Amstrad CPC (`--machine amstrad-cpc`) it writes a `.cdt` of one machine-code file, in the format the CPC's own firmware saves, so `RUN"` loads and starts it (on a 664 or 6128, type `|TAPE` first):
+
+```sh
+build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 -o game.cdt
+```
+
+The program must lie within 64–45311, the RAM the firmware frees for it. `--entry` starts it somewhere other than its first byte, and `--speed 2000` halves the time the data takes to load. First consumer: Code198x's Naptime.
 
 Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), and [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md).
 
