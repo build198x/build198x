@@ -1,7 +1,8 @@
 # Decision: the tape master — `build198x tape` masters composed cassettes, starting with the Spectrum
 
-**Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60) and the
-Amstrad CPC (2026-12-23, build198x/build198x#189). Placement settled in
+**Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60), the
+Amstrad CPC (2026-12-23, build198x/build198x#189) and the BBC Micro
+(2026-12-23, build198x/build198x#195). Placement settled in
 Build198x by the umbrella record
 the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
@@ -83,13 +84,42 @@ screen or a second file can join it later without changing tools. Asm198x still
 owns the tape options its reference assemblers have: PasmoNext 0.1.3 writes the
 same kind of tape with `--cdt`, so Asm198x should gain that option too.
 
+## The BBC Micro (2026-12-23)
+
+**This gate opened by the owner's decision, not a consumer.** The first BBC
+games planned are in BBC BASIC, and `build198x basic` already puts those on
+tape. No machine-code game was waiting. The owner wants the work on a given
+machine completed, not left with a gap until a game finds it.
+
+`--machine acorn-bbc-micro` writes one machine-code file to a `.uef`, and `*RUN`
+loads it and jumps to the execution address in its header.
+
+**The format is MOS's own**, and its layout belongs to
+[`format198x-acorn-uef`](https://crates.io/crates/format198x-acorn-uef). The
+committed example holds the same block, byte for byte, that MOS 1.20's `*SAVE`
+wrote for that program.
+
+**The limits are &0E00 to &7BFF.** MOS and the cassette system use the RAM below
+(*The Advanced User Guide for the BBC Micro*, 1983, chapter 11), and the MODE 7
+screen starts at &7C00. A program filling that range exactly loads with every
+byte correct through MOS 1.20 in Emu198x and MAME.
+
+**The header names the BBC's own memory** (`&FFFF` in the top half of each
+address), so a second processor isn't sent a program written for the main one.
+That follows the manual, and hasn't been tried with a second processor.
+
+**A program can't simply return.** After `*RUN` from tape, `RTS` leaves BASIC
+reporting an error. A file the ROM saved itself does the same, so it isn't the
+tape. Programs should finish with `*BASIC`.
+
 ## Scope fence
 
-In, for the Spectrum: TAP composition through Format198x's TAP and BASIC
-crates, the generated stock-ROM loader, authored loaders, SCREEN$ + CODE
-payloads, 48K and 16K models. In, for the CPC: one machine-code file at 1000 or
-2000 baud. Out until their own gates fire: Spectrum TZX, turbo loaders,
-multiload, copy protection, 128K, CPC loading screens and BASIC loaders, and
+In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
+the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
+and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud. In,
+for the BBC Micro: one machine-code file at 1200 baud. Out until their own gates
+fire: Spectrum TZX, turbo loaders, multiload, copy protection, 128K, loading
+screens and BASIC loaders for the CPC and BBC Micro, 300 baud, locked files, and
 other machines' tape formats.
 
 ## Settled ownership
@@ -106,4 +136,4 @@ Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
 the TAP codec
 ([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)),
-and the CPC's cassette files, named above.
+and the CPC's and BBC Micro's cassette files, named above.

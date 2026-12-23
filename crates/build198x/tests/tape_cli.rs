@@ -317,3 +317,85 @@ fn cpc_refusals_leave_an_existing_tape_alone() {
         "--speed is the CPC's"
     );
 }
+
+fn bbc(f: &Fixture, extra: &[&str]) -> Output {
+    let mut args = vec!["--machine", "acorn-bbc-micro", "--code", "code.bin"];
+    args.extend_from_slice(&["--load-address", "6400", "-o", "out.uef"]);
+    args.extend_from_slice(extra);
+    f.run(&args)
+}
+
+#[test]
+fn rebuilds_the_committed_bbc_example_with_the_block_the_rom_saves() {
+    let example = common::fixtures().join("tape").join("bbc-hello");
+    let read = |name: &str| std::fs::read(example.join(name)).expect("committed example");
+    let f = Fixture::new("bbc-example");
+    std::fs::copy(example.join("hello.bin"), f.0.join("code.bin")).expect("copy");
+    let out = bbc(&f, &["--name", "HELLO"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let tape = f.read("out.uef");
+    assert_eq!(
+        tape,
+        read("hello.uef"),
+        "the tape master's output changed; regenerate the example only if that was intended"
+    );
+    let block = read("rom-block.bin");
+    assert!(tape.windows(block.len()).any(|w| w == block));
+}
+
+#[test]
+fn a_bbc_tape_reports_what_went_onto_it() {
+    let f = Fixture::new("bbc-report");
+    let out = bbc(&f, &["--entry", "6402", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8(out.stdout).expect("UTF-8");
+    for field in [
+        "\"machine\":\"acorn-bbc-micro\"",
+        "\"format\":\"acorn-uef\"",
+        "\"name\":\"out\"",
+        "\"blocks\":1",
+        "\"code_length\":6",
+        "\"load_address\":6400",
+        "\"entry\":6402",
+    ] {
+        assert!(report.contains(field), "{field} missing from {report}");
+    }
+}
+
+#[test]
+fn bbc_refusals_leave_an_existing_tape_alone() {
+    let f = Fixture::new("bbc-refuse");
+    assert!(bbc(&f, &[]).status.success());
+    let original = f.read("out.uef");
+    assert_eq!(bbc(&f, &[]).status.code(), Some(5), "needs --force");
+    for (extra, code) in [
+        (vec!["--entry", "6406"], 2),
+        (vec!["--name", "MY GAME"], 2),
+        (vec!["--speed", "1000"], 2),
+        (vec!["--screen", "code.bin"], 2),
+    ] {
+        let out = bbc(&f, &[&["--force"], extra.as_slice()].concat());
+        assert_eq!(out.status.code(), Some(code), "{extra:?}: {}", stderr(&out));
+    }
+    for (code, load, output, status) in [
+        ("code.bin", "3583", "out.uef", 4),
+        ("code.bin", "31739", "out.uef", 4),
+        ("absent.bin", "6400", "out.uef", 3),
+        ("out.uef", "6400", "out.uef", 5),
+        ("code.bin", "6400", "out.tap", 2),
+    ] {
+        let out = f.run(&[
+            "--machine",
+            "acorn-bbc-micro",
+            "--code",
+            code,
+            "--load-address",
+            load,
+            "-o",
+            output,
+            "--force",
+        ]);
+        assert_eq!(out.status.code(), Some(status), "{code} at {load}");
+    }
+    assert_eq!(f.read("out.uef"), original);
+}

@@ -3749,6 +3749,7 @@ usage:
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it
+  acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it
 
 On the Spectrum the loader is generated: it sets the colours, CLEARs below the CODE, loads the
 screen and the CODE, and calls the entry. --basic replaces it with your own
@@ -3756,7 +3757,11 @@ listing, used as written; the loader options below then do not apply.
 
 On the CPC the program must lie within 64-45311, the RAM the firmware frees.
 
-options for both:
+On the BBC Micro it must lie within 3584-31743 (&0E00-&7BFF), between the
+system's workspace and the MODE 7 screen. For a BASIC listing, use
+`build198x basic` instead.
+
+options for every machine:
   --entry <decimal>        address the program starts at (default: the load address)
   --name <name>            tape name (default: the output file's stem); on the
                            Spectrum it names the loader block
@@ -3875,7 +3880,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if machine == "amstrad-cpc" {
+    if machine != "sinclair-zx-spectrum" {
         let spectrum_only = [
             ("--screen", screen),
             ("--basic", basic),
@@ -3888,6 +3893,12 @@ fn tape_command(args: &[String]) -> ExitCode {
         ];
         if let Some((flag, _)) = spectrum_only.iter().find(|(_, given)| given.is_some()) {
             return fail(&format!("{flag} is for the Spectrum"), exit::USAGE);
+        }
+        if machine == "acorn-bbc-micro" {
+            if speed.is_some() {
+                return fail("--speed is for the Amstrad CPC", exit::USAGE);
+            }
+            return bbc_tape(code, load, entry, output, name, force, fmt);
         }
         let speed = match speed {
             None => build198x::tape::amstrad_cpc::Speed::default(),
@@ -4070,6 +4081,7 @@ fn check_tape_output(
     {
         let message = match extension {
             "cdt" => "output must have a .cdt extension",
+            "uef" => "output must have a .uef extension",
             _ => "output must have a .tap extension",
         };
         return Err((message, exit::USAGE));
@@ -4153,6 +4165,73 @@ fn cpc_tape(
             if built.blocks == 1 { "" } else { "s" },
             built.entry,
             speed.baud(),
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// The BBC Micro half of `build198x tape`: one machine-code file.
+fn bbc_tape(
+    code: &str,
+    load_address: u16,
+    entry: Option<u16>,
+    output: &str,
+    name: Option<&str>,
+    force: bool,
+    fmt: AdfFormat,
+) -> ExitCode {
+    use build198x::tape::acorn_bbc_micro::{Options, build};
+    let fail = |message: &str, code| {
+        eprintln!("build198x tape: {message}");
+        ExitCode::from(code)
+    };
+    let out = Path::new(output);
+    if let Err((message, code)) = check_tape_output(out, "uef", &[code], force) {
+        return fail(message, code);
+    }
+    let payload = match std::fs::read(code) {
+        Ok(v) => v,
+        Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
+    };
+    // A name taken from the file is made to fit; one asked for is not.
+    let name = name.map_or_else(
+        || {
+            let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+            build198x::basic::bbc_tape_name(&stem)
+        },
+        str::to_owned,
+    );
+    let built = match build(&Options {
+        code: &payload,
+        load_address,
+        entry,
+        name: &name,
+    }) {
+        Ok(v) => v,
+        Err(e) => return fail(&e.message, basic_error_code(e.kind)),
+    };
+    if let Err(e) = write_atomic(out, &built.bytes) {
+        return fail(&e.to_string(), exit::OUTPUT);
+    }
+    if fmt == AdfFormat::Json {
+        println!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"acorn-bbc-micro\",\"format\":\"acorn-uef\",\"bytes\":{},\"name\":\"{}\",\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{}}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            built.bytes.len(),
+            json_escape(&name),
+            built.blocks,
+            payload.len(),
+            built.entry,
+        );
+    } else {
+        println!(
+            "{output}: {} bytes; \"{name}\", CODE {} bytes at {load_address} in {} block{}, started at {}",
+            built.bytes.len(),
+            payload.len(),
+            built.blocks,
+            if built.blocks == 1 { "" } else { "s" },
+            built.entry,
         );
     }
     ExitCode::SUCCESS
