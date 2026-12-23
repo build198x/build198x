@@ -91,6 +91,7 @@ use build198x::format::{art_studio, ilbm, koala, scr};
 use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 
+mod amsdos_cli;
 mod dfs_cli;
 mod hdf_cli;
 mod tiles_cli;
@@ -143,6 +144,7 @@ fn main() -> ExitCode {
             "tiles" => tiles_cli::command(rest),
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
+            "amsdos" => amsdos_cli::command(rest),
             "dfs" => dfs_cli::command(rest),
             "hdf" => hdf_cli::command(rest),
             "basic" => basic_command(rest),
@@ -2409,6 +2411,7 @@ fn top_usage() -> String {
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix]\n\
          \x20 {name} plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>\n\
          \x20 {name} dfs --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.ssd>\n\
+         \x20 {name} amsdos --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.dsk>\n\
          \x20 {name} tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} --version\n\
          \x20 {name} --help\n\n\
@@ -4193,6 +4196,7 @@ fn check_master_output(
             "cdt" => "output must have a .cdt extension",
             "uef" => "output must have a .uef extension",
             "ssd" => "output must have a .ssd extension",
+            "dsk" => "output must have a .dsk extension",
             _ => "output must have a .tap extension",
         };
         return Err((message, exit::USAGE));

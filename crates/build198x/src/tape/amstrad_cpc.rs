@@ -33,8 +33,8 @@ pub const SCREEN_START: u16 = 0xc000;
 pub const SCREEN_LENGTHS: [usize; 2] = [0x4000, 0x3fd0];
 
 /// The names the loader looks for.
-const SCREEN_NAME: &str = "SCREEN";
-const CODE_NAME: &str = "CODE";
+pub(crate) const SCREEN_NAME: &str = "SCREEN";
+pub(crate) const CODE_NAME: &str = "CODE";
 
 /// How many inks a screen mode has: 16, 4 or 2 in modes 0 to 2.
 #[must_use]
@@ -175,7 +175,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     })
 }
 
-fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
+pub(crate) fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
     let Some(inks) = inks(screen.mode) else {
         return Err(Error::argument(format!("MODE {} is not 0–2", screen.mode)));
     };
@@ -206,7 +206,7 @@ fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
 /// before a name stops the firmware printing its messages over the picture.
 /// `RUN` closes BASIC down before it loads machine code, so the program may
 /// load over this one.
-fn loader(screen: &Screen<'_>) -> String {
+pub(crate) fn loader(screen: &Screen<'_>) -> String {
     let mut lines = vec![format!("MODE {}", screen.mode)];
     lines.extend(screen.border.map(|colour| format!("BORDER {colour}")));
     lines.extend(

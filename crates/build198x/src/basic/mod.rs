@@ -313,20 +313,7 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
 pub fn build_ascii(basic: CpcBasic, source: &str, name: &str) -> Result<Built, Error> {
     let lines = source.lines().filter(|l| !l.trim().is_empty()).count();
     let program = format198x_amstrad_cpc_bas::tokenise(basic, source)?.bytes;
-    let mut text = Vec::new();
-    for (index, listed) in format198x_amstrad_cpc_bas::listed_form(basic, source)? {
-        for c in listed.trim_end().chars() {
-            text.push(match c {
-                // The one character a listing can hold that isn't ASCII.
-                '\u{a3}' => 0xA3,
-                c => u8::try_from(c)
-                    .ok()
-                    .filter(u8::is_ascii)
-                    .ok_or_else(|| Error::input(index + 1, format!("the CPC has no `{c}`")))?,
-            });
-        }
-        text.extend(b"\r\n");
-    }
+    let text = cpc_text(basic, source)?;
     let mut records = cpc_records(name, cpc_tape::FileType::ASCII, 0, text)?;
     // The firmware writes text as it arrives, a buffer at a time, so its
     // headers give the buffer's address and no total.
@@ -346,6 +333,25 @@ pub fn build_ascii(basic: CpcBasic, source: &str, name: &str) -> Result<Built, E
         program,
         autorun: None,
     })
+}
+
+/// A CPC listing as `SAVE"name",A` writes it, without an end marker.
+pub(crate) fn cpc_text(basic: CpcBasic, source: &str) -> Result<Vec<u8>, Error> {
+    let mut text = Vec::new();
+    for (index, listed) in format198x_amstrad_cpc_bas::listed_form(basic, source)? {
+        for c in listed.trim_end().chars() {
+            text.push(match c {
+                // The one character a listing can hold that isn't ASCII.
+                '\u{a3}' => 0xA3,
+                c => u8::try_from(c)
+                    .ok()
+                    .filter(u8::is_ascii)
+                    .ok_or_else(|| Error::input(index + 1, format!("the CPC has no `{c}`")))?,
+            });
+        }
+        text.extend(b"\r\n");
+    }
+    Ok(text)
 }
 
 fn cpc_records(

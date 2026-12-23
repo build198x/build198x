@@ -27,6 +27,7 @@
 //! they depend on nothing but `core`/`std`; `convert::*` may depend on
 //! `mediaspec198x` and `image`; `beeper::*` is `std`-only.
 
+pub mod amsdos;
 pub mod basic;
 pub mod beeper;
 pub mod convert;
