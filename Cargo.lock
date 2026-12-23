@@ -37,6 +37,7 @@ dependencies = [
  "format198x-acorn-bbc-micro-bas",
  "format198x-acorn-dfs",
  "format198x-acorn-uef",
+ "format198x-amstrad-cpc-bas",
  "format198x-amstrad-cpc-cassette",
  "format198x-amstrad-cpc-dsk",
  "format198x-commodore-amiga-adf",
@@ -193,6 +194,12 @@ checksum = "99f55e88d995191068b098f93b38c0cfbe4a0bb825f01294b2af8200c95f5e86"
 dependencies = [
  "format198x-deflate",
 ]
+
+[[package]]
+name = "format198x-amstrad-cpc-bas"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f662fd587903ff84febd7c2bcfb198999499c4864a54e3142424b57504e1835a"
 
 [[package]]
 name = "format198x-amstrad-cpc-cassette"

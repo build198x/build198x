@@ -5,6 +5,8 @@
 //!   from the program's first line unless asked not to.
 //! - **Commodore 64:** a PRG at `$0801`, which the tokeniser already emits.
 //! - **BBC Micro:** a UEF tape holding the file BASIC's own SAVE would write.
+//! - **Amstrad CPC:** a CDT tape holding the file `SAVE"name"` would write, or
+//!   the plain-text one `SAVE"name",A` would ([`build_ascii`]).
 //!
 //! The tokenisers are the Format198x dialect crates; this module only picks
 //! the dialect and the container for a machine. [`Machine`] is the one list
@@ -12,7 +14,10 @@
 
 pub mod lint;
 
+use crate::tape::amstrad_cpc;
 use format198x_acorn_uef::{Uef, cassette::CassetteFile};
+pub use format198x_amstrad_cpc_bas::Basic as CpcBasic;
+use format198x_amstrad_cpc_cassette as cpc_tape;
 use format198x_sinclair_zx_spectrum_tap::{Header, HeaderKind, TapBlock, encode};
 
 /// The auto-start line the Spectrum ROM reads as "do not run": any value of
@@ -26,7 +31,16 @@ const NO_AUTORUN: u16 = 32768;
 const BBC_LOAD: u32 = 0xFFFF_0E00;
 const BBC_EXECUTION: u32 = 0xFFFF_8023;
 
-/// A machine the verb builds for. Each has one BASIC and one container.
+/// Where Locomotive BASIC keeps a program, and so the address `SAVE` gives it.
+const CPC_LOAD: u16 = 0x0170;
+
+/// The address in each header of a plain-text file: the CPC464's cassette
+/// output buffer, which is where the ROM saved the text from. It matches a
+/// tape the machine saved, and nothing loads text by address.
+const CPC_TEXT_BUFFER: u16 = 0xA380;
+
+/// A machine the verb builds for. Each has one container, and one BASIC
+/// except where the variant names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Machine {
     /// 48K Spectrum BASIC, written as a `.tap`.
@@ -35,17 +49,33 @@ pub enum Machine {
     CommodoreC64,
     /// BBC BASIC II on a Model B, written as a `.uef` tape.
     AcornBbcMicro,
+    /// Locomotive BASIC, written as a `.cdt` tape. BASIC 1.0 is the CPC464's,
+    /// and 1.1 the CPC664's and CPC6128's.
+    AmstradCpc(CpcBasic),
 }
 
 impl Machine {
     /// The machine a mediaspec198x id names, or `None` for an id this verb
-    /// does not build for.
+    /// does not build for. The CPC comes with BASIC 1.0, which every model
+    /// runs; [`Machine::with_dialect`] picks another.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "sinclair-zx-spectrum" => Some(Self::SinclairZxSpectrum),
             "commodore-c64" => Some(Self::CommodoreC64),
             "acorn-bbc-micro" => Some(Self::AcornBbcMicro),
+            "amstrad-cpc" => Some(Self::AmstradCpc(CpcBasic::V1_0)),
+            _ => None,
+        }
+    }
+
+    /// This machine with the BASIC `dialect` names, or `None` when it has no
+    /// such choice. Only the CPC has one: `1.0` or `1.1`.
+    #[must_use]
+    pub fn with_dialect(self, dialect: &str) -> Option<Self> {
+        match (self, dialect) {
+            (Self::AmstradCpc(_), "1.0") => Some(Self::AmstradCpc(CpcBasic::V1_0)),
+            (Self::AmstradCpc(_), "1.1") => Some(Self::AmstradCpc(CpcBasic::V1_1)),
             _ => None,
         }
     }
@@ -57,6 +87,7 @@ impl Machine {
             Self::SinclairZxSpectrum => "sinclair-zx-spectrum",
             Self::CommodoreC64 => "commodore-c64",
             Self::AcornBbcMicro => "acorn-bbc-micro",
+            Self::AmstradCpc(_) => "amstrad-cpc",
         }
     }
 
@@ -67,6 +98,7 @@ impl Machine {
             Self::SinclairZxSpectrum => "tap",
             Self::CommodoreC64 => "prg",
             Self::AcornBbcMicro => "uef",
+            Self::AmstradCpc(_) => "cdt",
         }
     }
 }
@@ -167,6 +199,12 @@ impl From<format198x_acorn_bbc_micro_bas::ListingError> for Error {
     }
 }
 
+impl From<format198x_amstrad_cpc_bas::ListingError> for Error {
+    fn from(e: format198x_amstrad_cpc_bas::ListingError) -> Self {
+        Self::input(e.line, e.message)
+    }
+}
+
 impl From<format198x_commodore_c64_bas::ListingError> for Error {
     fn from(e: format198x_commodore_c64_bas::ListingError) -> Self {
         Self::input(e.line, e.message)
@@ -174,8 +212,9 @@ impl From<format198x_commodore_c64_bas::ListingError> for Error {
 }
 
 /// Tokenise one listing and package it for `machine`. `name` is the tape
-/// header name, put through [`tape_name`] for the Spectrum and
-/// [`bbc_tape_name`] for the BBC Micro. `autorun` makes a Spectrum tape run
+/// header name, put through [`tape_name`] for the Spectrum,
+/// [`bbc_tape_name`] for the BBC Micro and [`cpc_tape_name`] for the CPC.
+/// `autorun` makes a Spectrum tape run
 /// from the program's first line once loaded.
 ///
 /// # Errors
@@ -247,7 +286,83 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
                 autorun: None,
             })
         }
+        Machine::AmstradCpc(basic) => {
+            let program = format198x_amstrad_cpc_bas::tokenise(basic, source)?.bytes;
+            let records = cpc_records(name, cpc_tape::FileType::BASIC, CPC_LOAD, program.clone())?;
+            Ok(Built {
+                bytes: amstrad_cpc::cdt(&records, cpc_tape::Speed::Baud1000)?,
+                lines,
+                program_length: program.len(),
+                program,
+                // The player types RUN": a CPC tape cannot start itself.
+                autorun: None,
+            })
+        }
     }
+}
+
+/// Package a CPC listing as plain text, the file `SAVE"name",A` writes: each
+/// line as `LIST` shows it, ending in a carriage return and a line feed.
+/// `RUN"` loads it as it does a stored program, but the machine reads and
+/// stores each line as if it were typed. [`Built::program`] is still the
+/// stored program.
+///
+/// # Errors
+/// Returns the tokeniser's error, which names the source line when there is
+/// one.
+pub fn build_ascii(basic: CpcBasic, source: &str, name: &str) -> Result<Built, Error> {
+    let lines = source.lines().filter(|l| !l.trim().is_empty()).count();
+    let program = format198x_amstrad_cpc_bas::tokenise(basic, source)?.bytes;
+    let mut text = Vec::new();
+    for (index, listed) in format198x_amstrad_cpc_bas::listed_form(basic, source)? {
+        for c in listed.trim_end().chars() {
+            text.push(match c {
+                // The one character a listing can hold that isn't ASCII.
+                '\u{a3}' => 0xA3,
+                c => u8::try_from(c)
+                    .ok()
+                    .filter(u8::is_ascii)
+                    .ok_or_else(|| Error::input(index + 1, format!("the CPC has no `{c}`")))?,
+            });
+        }
+        text.extend(b"\r\n");
+    }
+    let mut records = cpc_records(name, cpc_tape::FileType::ASCII, 0, text)?;
+    // The firmware writes text as it arrives, a buffer at a time, so its
+    // headers give the buffer's address and no total.
+    for record in &mut records {
+        if record.kind == cpc_tape::RecordKind::Header {
+            let mut header =
+                cpc_tape::Header::from_record(record).map_err(|e| Error::build(e.to_string()))?;
+            header.location = CPC_TEXT_BUFFER;
+            header.total_length = 0;
+            *record = header.to_record();
+        }
+    }
+    Ok(Built {
+        bytes: amstrad_cpc::cdt(&records, cpc_tape::Speed::Baud1000)?,
+        lines,
+        program_length: program.len(),
+        program,
+        autorun: None,
+    })
+}
+
+fn cpc_records(
+    name: &str,
+    file_type: cpc_tape::FileType,
+    load_address: u16,
+    data: Vec<u8>,
+) -> Result<Vec<cpc_tape::Record>, Error> {
+    cpc_tape::CassetteFile {
+        name: cpc_tape_name(name).into_bytes(),
+        file_type,
+        load_address,
+        entry_address: 0,
+        data,
+    }
+    .to_records()
+    .map_err(|e| Error::build(e.to_string()))
 }
 
 /// A name the Spectrum's ten-byte tape header can hold and the ROM prints as
@@ -273,6 +388,21 @@ pub fn bbc_tape_name(name: &str) -> String {
     tape_name(name).replace([' ', '"', '|'], "_")
 }
 
+/// A name the CPC's sixteen-byte tape header can hold: its first sixteen
+/// characters in capitals, each outside printable ASCII replaced by `?`, and
+/// `"` by `_`, because it would end the name in `RUN"NAME"`.
+#[must_use]
+pub fn cpc_tape_name(name: &str) -> String {
+    name.chars()
+        .take(cpc_tape::NAME_LENGTH)
+        .map(|c| match c {
+            '"' => '_',
+            ' '..='~' => c.to_ascii_uppercase(),
+            _ => '?',
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +413,7 @@ mod tests {
             Machine::SinclairZxSpectrum,
             Machine::CommodoreC64,
             Machine::AcornBbcMicro,
+            Machine::AmstradCpc(CpcBasic::V1_0),
         ] {
             assert_eq!(Machine::from_id(m.id()), Some(m));
         }
@@ -345,6 +476,72 @@ mod tests {
         );
         assert_eq!(built.program_length, program.len());
         assert_eq!(built.autorun, None);
+    }
+
+    /// The records of a `.cdt` this module wrote.
+    fn cpc_tape_records(cdt: &[u8]) -> Vec<cpc_tape::Record> {
+        format198x_tzx::decode(cdt)
+            .expect("parses")
+            .blocks
+            .iter()
+            .filter(|b| b.id() == 0x11)
+            .map(|b| cpc_tape::Record::decode(&b.payload()[18..]).expect("a record"))
+            .collect()
+    }
+
+    /// `10 PRINT "HELLO"` and `20 x=1.5:GOTO 10`, typed into a CPC464 and
+    /// saved with `SAVE"TOKENS"` and `SAVE"PLAIN",A`. Each header is what the
+    /// ROM wrote up to its unused bytes.
+    const CPC_LISTING: &str = "10 PRINT \"HELLO\"\n20 x=1.5:GOTO 10\n";
+
+    #[test]
+    fn a_cpc_program_is_the_file_save_writes() {
+        let machine = Machine::from_id("amstrad-cpc").expect("known");
+        let built = build(machine, CPC_LISTING, "tokens", true).expect("builds");
+        let records = cpc_tape_records(&built.bytes);
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[0].data[..28],
+            *b"TOKENS\0\0\0\0\0\0\0\0\0\0\x01\xff\x00\x26\x00\x70\x01\xff\x26\x00\x00\x00"
+        );
+        let program = b"\x0e\x00\x0a\x00\xbf \"HELLO\"\0\
+            \x16\x00\x14\x00\x0d\x00\x00\xf8\xef\x1f\x00\x00\x00\x40\x81\x01\xa0 \x1e\x0a\x00\0\
+            \0\0";
+        assert_eq!(built.program, program);
+        assert_eq!(records[1].data[..program.len()], *program);
+        assert_eq!((built.lines, built.autorun), (2, None));
+    }
+
+    #[test]
+    fn a_plain_text_cpc_program_is_the_file_save_a_writes() {
+        let built = build_ascii(CpcBasic::V1_0, CPC_LISTING, "plain").expect("builds");
+        let records = cpc_tape_records(&built.bytes);
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[0].data[..28],
+            *b"PLAIN\0\0\0\0\0\0\0\0\0\0\0\x01\xff\x16\x24\x00\x80\xa3\xff\x00\x00\x00\x00"
+        );
+        let text = b"10 PRINT \"HELLO\"\r\n20 x=1.5:GOTO 10\r\n";
+        assert_eq!(records[1].data[..text.len()], *text);
+    }
+
+    #[test]
+    fn the_cpc_dialect_decides_which_keywords_there_are() {
+        let cpc = Machine::from_id("amstrad-cpc").expect("known");
+        let stored = |m| build(m, "10 FRAME\n", "t", true).expect("builds").program;
+        assert_eq!(cpc.with_dialect("1.0"), Some(cpc));
+        let later = cpc.with_dialect("1.1").expect("known");
+        assert_eq!(stored(later)[4], 0xe0, "a keyword in BASIC 1.1");
+        assert_eq!(stored(cpc)[4], 0x0d, "a variable in BASIC 1.0");
+        assert_eq!(cpc.with_dialect("2"), None);
+        assert_eq!(Machine::CommodoreC64.with_dialect("1.0"), None);
+    }
+
+    #[test]
+    fn cpc_tape_names_are_sixteen_characters_in_capitals() {
+        assert_eq!(cpc_tape_name("my game"), "MY GAME");
+        assert_eq!(cpc_tape_name("a\"b\u{e9}"), "A_B?");
+        assert_eq!(cpc_tape_name("shadowkeep-unit-01"), "SHADOWKEEP-UNIT-");
     }
 
     #[test]

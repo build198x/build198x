@@ -601,6 +601,11 @@ mod tests {
             ),
             "{bbc}"
         );
+        let cpc = basic_json("amstrad-cpc", "10 CLS\n", "t", false).unwrap();
+        assert!(
+            cpc.starts_with(r#"{"findings":[],"program":[6,0,10,0,138,0,0,0],"file":[90,88,84"#),
+            "{cpc}"
+        );
     }
 
     #[test]

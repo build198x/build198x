@@ -162,6 +162,7 @@ const same = (bytes, file) => JSON.stringify(bytes) === JSON.stringify([...readF
   const build = (id, source) => JSON.parse(buildBasic(id, source, 'test', false));
   const stored = {
     'acorn-bbc-micro': ['   10 END\n', [13, 0, 10, 6, 32, 224, 13, 255], 'uef'],
+    'amstrad-cpc': ['10 CLS\n', [6, 0, 10, 0, 138, 0, 0, 0], 'cdt'],
     'commodore-c64': ['10 END\n', [7, 8, 10, 0, 128, 0, 0, 0], 'prg'],
     'sinclair-zx-spectrum': ['  10 STOP\n', [0, 10, 2, 0, 226, 13], 'tap'],
   };

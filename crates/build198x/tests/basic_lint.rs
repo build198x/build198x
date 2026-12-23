@@ -286,3 +286,22 @@ fn bbc_proc_and_fn_names_join_straight_on() {
     let found = check(BBC, "   10 PROC train\n").expect("lexes");
     assert_eq!(found[0].column, 11);
 }
+
+#[test]
+fn cpc_listings_follow_list() {
+    let cpc = Machine::from_id("amstrad-cpc").expect("known");
+    assert_eq!(
+        rules(cpc, "10 print \"HI\"\n20 goto 10\n"),
+        vec![(1, "listing-form"), (2, "listing-form")]
+    );
+    let fixed = fix(cpc, "10 print \"HI\"\n\n20 goto 10\n")
+        .expect("lexes")
+        .expect("changes");
+    assert_eq!(fixed, "10 PRINT \"HI\"\n20 GOTO 10\n");
+    assert!(rules(cpc, &fixed).is_empty());
+    assert_eq!(rules(cpc, "20 CLS\n10 CLS\n"), vec![(2, "line-order")]);
+    // FRAME is a keyword only in BASIC 1.1; 1.0 keeps the name as typed.
+    let later = cpc.with_dialect("1.1").expect("known");
+    assert!(rules(cpc, "10 frame\n").is_empty());
+    assert_eq!(rules(later, "10 frame\n"), vec![(1, "listing-form")]);
+}

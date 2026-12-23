@@ -4314,9 +4314,9 @@ fn bbc_tape(
 }
 
 /// `build198x basic <in.bas> --machine <id> -o <out> [--name <name>]
-/// [--no-autorun] [--format text|json]` — tokenise a listing and write the
-/// file its machine loads (`.tap` for the Spectrum, `.prg` for the C64, `.uef` for
-/// the BBC Micro).
+/// [--no-autorun] [--dialect <version>] [--ascii] [--format text|json]` —
+/// tokenise a listing and write the file its machine loads (`.tap` for the
+/// Spectrum, `.prg` for the C64, `.uef` for the BBC Micro, `.cdt` for the CPC).
 ///
 /// The output is written atomically but without a clobber check: a Makefile
 /// rebuilds its outputs in place. Nothing is written when the listing fails
@@ -4334,6 +4334,8 @@ fn basic_command(args: &[String]) -> ExitCode {
     let mut machine: Option<build198x::basic::Machine> = None;
     let mut name: Option<String> = None;
     let mut autorun = true;
+    let mut dialect: Option<&String> = None;
+    let mut ascii = false;
     let mut force = false;
     let mut i = 0;
     while i < args.len() {
@@ -4349,7 +4351,7 @@ fn basic_command(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64 or acorn-bbc-micro)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, acorn-bbc-micro or amstrad-cpc)"
                             ));
                         }
                     },
@@ -4370,6 +4372,14 @@ fn basic_command(args: &[String]) -> ExitCode {
                     None => return basic_arg_error("--name needs a value"),
                 }
             }
+            "--dialect" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => dialect = Some(v),
+                    None => return basic_arg_error("--dialect needs a version"),
+                }
+            }
+            "--ascii" => ascii = true,
             "--no-autorun" => autorun = false,
             "--force" => force = true,
             other if other.starts_with('-') && other.len() > 1 => {
@@ -4390,6 +4400,15 @@ fn basic_command(args: &[String]) -> ExitCode {
     };
     let Some(machine) = machine else {
         return basic_arg_error("no machine given (--machine <id>)");
+    };
+    let machine = match basic_dialect(machine, dialect) {
+        Ok(m) => m,
+        Err(e) => return basic_arg_error(&e),
+    };
+    let ascii = match (ascii, machine) {
+        (false, _) => None,
+        (true, build198x::basic::Machine::AmstradCpc(basic)) => Some(basic),
+        (true, _) => return basic_arg_error("--ascii is for the Amstrad CPC"),
     };
     let Some(out_path) = out_path else {
         return basic_arg_error(&format!(
@@ -4443,15 +4462,19 @@ fn basic_command(args: &[String]) -> ExitCode {
         }
     }
 
-    // The tape header name defaults to the output's stem, cut to the
-    // header's ten characters, as asm198x derives its headers.
+    // The tape header name defaults to the output's stem, which the builder
+    // cuts to what the machine's header holds.
     let name = name.unwrap_or_else(|| {
         out.file_stem()
-            .map(|s| s.to_string_lossy().chars().take(10).collect())
+            .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default()
     });
 
-    let built = match build198x::basic::build(machine, &source, &name, autorun) {
+    let built = match ascii {
+        Some(basic) => build198x::basic::build_ascii(basic, &source, &name),
+        None => build198x::basic::build(machine, &source, &name, autorun),
+    };
+    let built = match built {
         Ok(b) => b,
         Err(e) if e.line == 0 => {
             eprintln!("{in_path}: {}", e.message);
@@ -4491,8 +4514,24 @@ fn basic_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `build198x basic lint <in.bas>... --machine <id> [--fix] [--format
-/// text|json]` — report every lint finding as `path:line:column: rule:
+/// The machine with the BASIC `--dialect` picks, or what is wrong with it.
+fn basic_dialect(
+    machine: build198x::basic::Machine,
+    dialect: Option<&String>,
+) -> Result<build198x::basic::Machine, String> {
+    let Some(dialect) = dialect else {
+        return Ok(machine);
+    };
+    if !matches!(machine, build198x::basic::Machine::AmstradCpc(_)) {
+        return Err("--dialect is for the Amstrad CPC".to_owned());
+    }
+    machine
+        .with_dialect(dialect)
+        .ok_or_else(|| format!("unknown dialect `{dialect}` (use 1.0 or 1.1)"))
+}
+
+/// `build198x basic lint <in.bas>... --machine <id> [--dialect <version>]
+/// [--fix] [--format text|json]` — report every lint finding as `path:line:column: rule:
 /// message`. With `--fix`, a listing that changes is rewritten to its listed
 /// form first (atomically; an unchanged file is not touched), then checked
 /// again, so what is printed is what remains.
@@ -4506,6 +4545,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
     };
     let mut paths: Vec<&String> = Vec::new();
     let mut machine: Option<build198x::basic::Machine> = None;
+    let mut dialect: Option<&String> = None;
     let mut fix = false;
     let mut i = 0;
     while i < args.len() {
@@ -4521,11 +4561,18 @@ fn basic_lint(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_lint_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64 or acorn-bbc-micro)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, acorn-bbc-micro or amstrad-cpc)"
                             ));
                         }
                     },
                     None => return basic_lint_arg_error("--machine needs an id"),
+                }
+            }
+            "--dialect" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => dialect = Some(v),
+                    None => return basic_lint_arg_error("--dialect needs a version"),
                 }
             }
             "--fix" => fix = true,
@@ -4541,6 +4588,10 @@ fn basic_lint(args: &[String]) -> ExitCode {
     }
     let Some(machine) = machine else {
         return basic_lint_arg_error("no machine given (--machine <id>)");
+    };
+    let machine = match basic_dialect(machine, dialect) {
+        Ok(m) => m,
+        Err(e) => return basic_lint_arg_error(&e),
     };
 
     let mut failed: Option<u8> = None;
@@ -4656,7 +4707,8 @@ fn basic_lint_usage() -> String {
     format!(
         "{name} basic lint — check BASIC listings against what the machine lists\n\n\
          usage:\n\
-         \x20 {name} basic lint <in.bas>... --machine <id> [--fix] [--format text|json]\n\n\
+         \x20 {name} basic lint <in.bas>... --machine <id> [--dialect <version>] [--fix]\n\
+         \x20                      [--format text|json]\n\n\
          Prints path:line:column: rule: message for each finding. The rules:\n\
          \x20 listing-form      a line that differs from what LIST prints (all)\n\
          \x20 stored-space      a space the ROM stores and lists (Spectrum)\n\
@@ -4669,7 +4721,8 @@ fn basic_lint_usage() -> String {
          \x20 line-order        a duplicate or descending line number (all)\n\n\
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
-         \x20                        acorn-bbc-micro (required)\n\
+         \x20                        acorn-bbc-micro | amstrad-cpc (required)\n\
+         \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default) or 1.1\n\
          \x20 --fix                  rewrite each listing to its listed form (mends\n\
          \x20                        listing-form and stored-space), then report\n\
          \x20                        what remains; unchanged files are not touched\n\
@@ -4742,12 +4795,17 @@ fn basic_usage() -> String {
          built. Errors name the source line (in.bas:12: ...) and write nothing.\n\n\
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
-         \x20                        acorn-bbc-micro (required)\n\
+         \x20                        acorn-bbc-micro | amstrad-cpc (required)\n\
          \x20 -o, --output <path>    the file to write (required): .tap for the\n\
          \x20                        Spectrum, .prg for the C64 (a PRG at $0801),\n\
-         \x20                        .uef for the BBC Micro\n\
-         \x20 --name <name>          tape header name (Spectrum, BBC Micro; default:\n\
-         \x20                        the -o file stem, cut to 10 characters)\n\
+         \x20                        .uef for the BBC Micro, .cdt for the CPC\n\
+         \x20 --name <name>          tape header name (default: the -o file stem),\n\
+         \x20                        cut to 10 characters, or 16 on the CPC; the\n\
+         \x20                        C64 has none\n\
+         \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default), which every\n\
+         \x20                        model runs, or 1.1 for the 664 and 6128\n\
+         \x20 --ascii                write the listing as plain text, as\n\
+         \x20                        SAVE\"name\",A does (Amstrad CPC)\n\
          \x20 --no-autorun           write a tape that loads without running\n\
          \x20                        (Spectrum; default: run from the first line)\n\
          \x20 --force                replace an existing output (refused without it)\n\
