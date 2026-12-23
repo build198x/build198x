@@ -121,13 +121,16 @@ and `basic`. With 0.2.18:
 So moving the pin to 0.2.18 is safe for the checks the curriculum runs. The
 change belongs to `code-samples` and the website.
 
-## Proposed release gate (step 6)
+## After each release (step 6)
 
-Not part of this change; to be agreed first.
+This section first proposed the audit as a gate before the Homebrew update. We
+chose a check that doesn't block instead (#188). It runs after the archives
+publish, so it can't stop a bad release, and a runner or network failure would
+stall a good one. If it catches a real fault, reconsider making it a gate.
 
-1. Run `audit-workflows.yml` on every release, after the archives publish and
-   before the Homebrew formula updates, and replace the one-line
-   `smoke-package.sh` check with it.
+1. `audit-workflows.yml` runs by itself once `build198x` and `build198x-adf` are
+   both published at a version. A failure opens an issue. The `smoke-package.sh`
+   check still runs before a release publishes.
 2. Keep the on-machine checks (MAME, `xdftool`, Kickstart) out of CI for now:
    they need ROMs that can't be redistributed. Run them by hand before moving a
    curriculum pin.
