@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1](https://github.com/build198x/build198x/compare/build198x-v0.10.0...build198x-v0.10.1) - 2026-12-23
+
+### Fixed
+
+- open 82-cylinder Amiga disk images
+
 ## [0.10.0](https://github.com/build198x/build198x/compare/build198x-v0.9.1...build198x-v0.10.0) - 2026-12-23
 
 ### Added
