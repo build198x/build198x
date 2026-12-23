@@ -18,6 +18,9 @@
 //! masters a loader, a loading screen and a program onto one tape, one
 //! submodule per machine; the ZX Spectrum's writes a `.tap`.
 //!
+//! The [`dfs`] module (opened by `decisions/demand-gate-dfs.md`) masters a BBC
+//! Micro disc that starts its program with SHIFT and BREAK.
+//!
 //! Module layout and dependency discipline follow
 //! `decisions/module-and-crate-naming.md`: codec modules mirror the crate
 //! names they would become if a second consumer makes a split real, and
@@ -27,6 +30,7 @@
 pub mod basic;
 pub mod beeper;
 pub mod convert;
+pub mod dfs;
 pub mod format;
 pub mod plus3;
 pub mod tape;

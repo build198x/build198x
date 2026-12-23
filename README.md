@@ -13,6 +13,7 @@ build198x adf    <program> -o <out.adf>                    # hunk executable →
 build198x basic  <in.bas> --machine <id> -o <out>          # numbered BASIC listing → tape or PRG
 build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a listing against its listed form
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
+build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 ```
 
 ## The tools
@@ -32,6 +33,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`adf`** — creates, masters, verifies, and inspects Commodore Amiga ADF floppy images. `master` (and the shorthand form shown above) packages one hunk executable into a bootable disk; `create` authors a general OFS or FFS volume from files and directories. `verify` performs a deep structural and checksum check, while `info` reports the filesystem and directory contents. The command delegates the disk layout to the standalone [`format198x-commodore-amiga-adf`](https://crates.io/crates/format198x-commodore-amiga-adf) library owned by Format198x; Build198x owns the mastering workflow and CLI.
 
 **`hdf`** — masters a 2 MiB Amiga hard disk with one mountable FFS data partition from host files and directories. The [HDF mastering guide](docs/amiga-hdf.md) has an example and the guest readback procedure.
+
+**`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, or a BBC Micro `.uef` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -289,6 +292,27 @@ Select **Loader** on a cold-booted +3 with this disk in drive A. The route uses
 normal ROM file loading; it does not execute custom boot-sector code. Existing
 output needs `--force`; invalid input leaves it intact. Other geometries,
 EDSK writing, writeback and general CP/M editing are outside this command.
+
+## BBC Micro discs
+
+```sh
+build198x dfs --code game.bin --load-address 6400 --name GAME -o game.ssd
+build198x dfs --basic game.bas --title "MY GAME" -o game.ssd
+```
+
+This masters an Acorn DFS disc that starts its program: hold SHIFT, press BREAK,
+then let go of SHIFT. `--code` takes an assembled program, and `--basic` a
+numbered listing, which must pass the lint rules above.
+
+`--screen`, `--screen-mode` and `--palette` add a loading screen to a
+machine-code program, as they do for a [BBC Micro tape](#the-tools).
+
+The disc system uses the memory below `&1900`, so a program must load at 6400 or
+above and end by 31743, or below its loading screen. A machine-code program may
+return to BASIC with `RTS`.
+
+The image is one side of 80 tracks, or 40 with `--tracks 40`. The program's name
+is up to 7 characters and the title up to 12.
 
 ## Exit codes
 
