@@ -47,6 +47,8 @@ jobs:
       # across the formulae dist committed before this workflow existed.
       GITHUB_USER: "axo bot"
       GITHUB_EMAIL: "admin+bot@axo.dev"
+      # The last version with an Intel Mac package.
+      LAST_INTEL_MAC: "0.10.1"
     steps:
       - name: Check out the tap
         uses: actions/checkout@v6
@@ -77,6 +79,21 @@ jobs:
             filename=$(jq --raw-output '.artifacts[] | select(endswith(".rb"))' <<<"$release")
             name="${filename%.rb}"
             version=$(jq --raw-output .app_version <<<"$release")
+
+            # dist leaves an Intel Mac with no download at all, and Homebrew then
+            # stops with a stack trace. Name the last version that has one.
+            tag="${name}-v${LAST_INTEL_MAC}"
+            releases="https://github.com/${GITHUB_REPOSITORY}/releases"
+            {
+              echo '  if OS.mac? && Hardware::CPU.intel?'
+              echo "    url \"${releases}/download/${tag}/${name}-x86_64-apple-darwin.tar.xz\""
+              echo "    disable! date: \"2026-12-23\", because: \"no longer supports Intel Macs. The last version that does is ${LAST_INTEL_MAC}: ${releases}/tag/${tag}\""
+              echo '  end'
+            } > "$RUNNER_TEMP/intel-mac.rb"
+            sed -i "/^  license \"/{
+              r $RUNNER_TEMP/intel-mac.rb
+            }" "Formula/${filename}"
+            [ "$(grep -c 'no longer supports Intel Macs' "Formula/${filename}")" = 1 ]
 
             export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
             brew update
