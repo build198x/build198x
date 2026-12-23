@@ -24,8 +24,8 @@ build198x-image-lint = { path = "../build198x-image-lint", version = "0.10.0" }
 # The Amiga ADF disk-image library — now its own crate in the format198x org
 # (github.com/format198x/format198x), consumed here from crates.io like any
 # external user. The `adf` subcommand delegates to it.
-format198x-commodore-amiga-adf = "0.3.5"
-format198x-commodore-amiga-hdf = "0.1.0"
+format198x-commodore-amiga-adf = "0.3.14"
+format198x-commodore-amiga-hdf = "0.1.3"
 # The four screen-format codecs graduated to Format198x now that they live
 # in their own org (github.com/format198x/format198x). Consumed from
 # crates.io like any external user, same as the ADF crate above.
