@@ -14,6 +14,7 @@ build198x basic  <in.bas> --machine <id> -o <out>          # numbered BASIC list
 build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a listing against its listed form
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
+build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
 ```
 
 ## The tools
@@ -35,6 +36,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`hdf`** — masters a 2 MiB Amiga hard disk with one mountable FFS data partition from host files and directories. The [HDF mastering guide](docs/amiga-hdf.md) has an example and the guest readback procedure.
 
 **`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
+
+**`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -331,6 +334,29 @@ return to BASIC with `RTS`.
 
 The image is one side of 80 tracks, or 40 with `--tracks 40`. The program's name
 is up to 7 characters and the title up to 12.
+
+## Amstrad CPC discs
+
+```sh
+build198x amsdos --code game.bin --load-address 16384 -o game.dsk
+build198x amsdos --basic game.bas -o game.dsk
+```
+
+This masters a disc for a CPC664, a CPC6128, or a CPC464 with a disc drive. The
+CPC doesn't start discs by itself: the player types `RUN"DISC`. `--name GAME`
+makes that `RUN"GAME`.
+
+`--code` takes an assembled program. `--screen`, `--screen-mode`, `--palette`
+and `--border` add a loading screen to it, as they do for a
+[CPC tape](#the-tools). The disc system keeps its own data from `&A700` up, so a
+program must lie within 64–42751. That is about 2.5 KB less than a tape allows.
+The picture takes none of it.
+
+`--basic` takes a numbered listing, which must pass the lint rules above.
+`--dialect` and `--ascii` mean what they do for `build198x basic`.
+
+The image is one side of 40 tracks in the CPC's data format, with 178 KB for
+files.
 
 ## Exit codes
 
