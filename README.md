@@ -48,6 +48,15 @@ build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 -o gam
 
 The program must lie within 64–45311, the RAM the firmware frees for it. `--entry` starts it somewhere other than its first byte, and `--speed 2000` halves the time the data takes to load. First consumer: Code198x's Naptime.
 
+`--screen` adds a loading screen, and a BASIC loader that shows it. `RUN"` still starts the tape:
+
+```sh
+build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 \
+  --screen title.bin --screen-mode 1 --palette 0,26,6,24 --border 0 -o game.cdt
+```
+
+The picture is 16,384 bytes of the CPC's own screen memory, for mode 0, 1 or 2. `--palette` gives a colour from 0 to 26 for each of the mode's inks, numbered as in BASIC, and `--border` sets the border's. The picture takes no memory from the program, and stays up until it starts. The firmware then clears the screen and resets the mode and colours. At 1000 baud the picture adds about three and a half minutes of tape, and at 2000 just under two.
+
 On the BBC Micro (`--machine acorn-bbc-micro`) it writes a `.uef` of one machine-code file, as the machine's own `*SAVE` records it. `*RUN GAME` loads and starts it, and so does `*RUN ""`:
 
 ```sh

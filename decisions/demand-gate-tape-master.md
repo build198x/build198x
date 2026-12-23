@@ -63,8 +63,8 @@ The CPC's gate opened with **Naptime**, the first game planned for the machine
 (Code198x). It existed only as a replacement start-up ROM, so it could not run
 on a real CPC.
 
-`--machine amstrad-cpc` writes one machine-code file to a `.cdt`. There is no
-BASIC loader, because the CPC doesn't need one: `RUN"` on a machine-code file
+`--machine amstrad-cpc` writes one machine-code file to a `.cdt`. Alone, it
+has no BASIC loader, because the CPC doesn't need one: `RUN"` on a machine-code file
 clears the machine, loads it and jumps to the entry address in its header.
 
 **The format is the firmware's own**, and its layout belongs to
@@ -83,6 +83,15 @@ to let a tape master take a lone program as its simplest case, so a loading
 screen or a second file can join it later without changing tools. Asm198x still
 owns the tape options its reference assemblers have: PasmoNext 0.1.3 writes the
 same kind of tape with `--cdt`, so Asm198x should gain that option too.
+
+**A loading screen adds a generated BASIC loader.** The owner asked for it to
+complete the CPC's media. The loader sets the mode and any colours given, loads
+the picture and runs the program, with a `!` before each name so that no message
+prints over the picture. `RUN` closes BASIC down before it loads machine code,
+so the program keeps all of &0040 to &B0FF. A program filling that range
+loaded behind a MODE 0 picture with every byte of both correct, on a CPC464 in
+Emu198x and MAME and a CPC6128 in Emu198x. The tool takes screen memory as it
+is. It doesn't convert pictures.
 
 ## The BBC Micro (2026-12-23)
 
@@ -123,11 +132,12 @@ convert pictures.
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
 the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
-and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud. In,
+and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud,
+with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
 screen and its generated loader. Out until their own gates fire: Spectrum TZX,
-turbo loaders, multiload, copy protection, 128K, loading screens and BASIC
-loaders for the CPC, authored loaders for the BBC Micro, 300 baud, locked files,
+turbo loaders, multiload, copy protection, 128K, authored loaders for the CPC
+and the BBC Micro, 300 baud, locked files,
 and other machines' tape formats.
 
 ## Settled ownership

@@ -3751,7 +3751,8 @@ usage:
 
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
-  amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it
+  amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it.
+                         With --screen, it shows the screen first
   acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
                          With --screen, CHAIN \"\" shows the screen, then loads it
 
@@ -3787,10 +3788,16 @@ BBC Micro options:
                            (default: the mode's own)
 
 CPC options:
+  --screen <screen.bin>    loading screen: 16384 bytes of screen memory
+  --screen-mode <0-2>      the mode it is for; needed with --screen
+  --palette <c,c,...>      a colour 0-26 for each of the mode's inks
+                           (default: the machine's own)
+  --border <0-26>          the border's colour while it loads
+                           (default: the machine's own)
   --speed 1000|2000        baud; 2000 halves the wait (default: 1000)";
 
 /// `build198x tape --machine <id>` — master a program onto a tape, with a
-/// loader and a loading screen on the Spectrum.
+/// loader if it has a loading screen.
 /// Exit codes follow the shared table ([`exit`]); each build error's kind
 /// picks its code.
 fn tape_command(args: &[String]) -> ExitCode {
@@ -3892,22 +3899,19 @@ fn tape_command(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if machine != "acorn-bbc-micro" {
-        let bbc_only = [("--screen-mode", screen_mode), ("--palette", palette)];
-        if let Some((flag, _)) = bbc_only.iter().find(|(_, given)| given.is_some()) {
-            return fail(&format!("{flag} is for the BBC Micro"), exit::USAGE);
+    if machine == "sinclair-zx-spectrum" {
+        let others_only = [("--screen-mode", screen_mode), ("--palette", palette)];
+        if let Some((flag, _)) = others_only.iter().find(|(_, given)| given.is_some()) {
+            let message = format!("{flag} is for the BBC Micro and Amstrad CPC");
+            return fail(&message, exit::USAGE);
         }
     }
     if machine != "sinclair-zx-spectrum" {
-        if machine == "amstrad-cpc" && screen.is_some() {
-            return fail("the CPC tape has no loading screen yet", exit::USAGE);
-        }
         let spectrum_only = [
             ("--basic", basic),
             ("--model", model),
             ("--code-name", code_name),
             ("--screen-name", screen_name),
-            ("--border", border),
             ("--paper", paper),
             ("--ink", ink),
         ];
@@ -3915,6 +3919,12 @@ fn tape_command(args: &[String]) -> ExitCode {
             return fail(&format!("{flag} is for the Spectrum"), exit::USAGE);
         }
         if machine == "acorn-bbc-micro" {
+            if border.is_some() {
+                return fail(
+                    "--border is for the Spectrum and Amstrad CPC: the BBC Micro has none",
+                    exit::USAGE,
+                );
+            }
             if speed.is_some() {
                 return fail("--speed is for the Amstrad CPC", exit::USAGE);
             }
@@ -3931,7 +3941,11 @@ fn tape_command(args: &[String]) -> ExitCode {
                 None => return fail("--speed must be 1000 or 2000", exit::USAGE),
             },
         };
-        return cpc_tape(code, load, entry, output, name, speed, force, fmt);
+        let screen = match cpc_screen_options(screen, screen_mode, palette, border) {
+            Ok(screen) => screen,
+            Err(message) => return fail(message, exit::USAGE),
+        };
+        return cpc_tape(code, load, entry, output, name, speed, screen, force, fmt);
     }
     if speed.is_some() {
         return fail("--speed is for the Amstrad CPC", exit::USAGE);
@@ -4120,6 +4134,49 @@ fn bbc_screen_options<'a>(
     Ok(Some((path, mode, palette)))
 }
 
+/// An Amstrad CPC loading screen as the command line gives it.
+struct CpcScreen<'a> {
+    path: &'a str,
+    mode: u8,
+    palette: Vec<u8>,
+    border: Option<u8>,
+}
+
+/// Read `--screen`, `--screen-mode`, `--palette` and `--border` together.
+fn cpc_screen_options<'a>(
+    screen: Option<&'a str>,
+    mode: Option<&str>,
+    palette: Option<&str>,
+    border: Option<&str>,
+) -> Result<Option<CpcScreen<'a>>, &'static str> {
+    let Some(path) = screen else {
+        return match (mode, palette, border) {
+            (None, None, None) => Ok(None),
+            _ => Err("--screen-mode, --palette and --border need --screen"),
+        };
+    };
+    let mode = mode
+        .and_then(|m| m.parse().ok())
+        .filter(|m| build198x::tape::amstrad_cpc::inks(*m).is_some())
+        .ok_or("--screen needs --screen-mode 0 to 2")?;
+    let palette: Result<Vec<u8>, _> = palette
+        .iter()
+        .flat_map(|p| p.split(','))
+        .map(str::parse)
+        .collect();
+    let palette = palette.map_err(|_| "--palette is colours 0 to 26, as in 0,26,6,24")?;
+    let border = border
+        .map(str::parse)
+        .transpose()
+        .map_err(|_| "--border is a colour 0 to 26")?;
+    Ok(Some(CpcScreen {
+        path,
+        mode,
+        palette,
+        border,
+    }))
+}
+
 /// Refuse a tape or disc output with the wrong extension, one that is also an input,
 /// or one that already exists without `--force`.
 fn check_master_output(
@@ -4154,7 +4211,8 @@ fn check_master_output(
     Ok(())
 }
 
-/// The Amstrad CPC half of `build198x tape`: one machine-code file.
+/// The Amstrad CPC half of `build198x tape`: one machine-code file, with a
+/// loading screen and the loader that shows it if one is given.
 #[allow(clippy::too_many_arguments)]
 fn cpc_tape(
     code: &str,
@@ -4163,21 +4221,32 @@ fn cpc_tape(
     output: &str,
     name: Option<&str>,
     speed: build198x::tape::amstrad_cpc::Speed,
+    screen: Option<CpcScreen<'_>>,
     force: bool,
     fmt: AdfFormat,
 ) -> ExitCode {
-    use build198x::tape::amstrad_cpc::{NAME_LENGTH, Options, build};
+    use build198x::tape::amstrad_cpc::{NAME_LENGTH, Options, Screen, build};
     let fail = |message: &str, code| {
         eprintln!("build198x tape: {message}");
         ExitCode::from(code)
     };
     let out = Path::new(output);
-    if let Err((message, code)) = check_master_output(out, "cdt", &[code], force) {
+    let inputs: Vec<&str> = std::iter::once(code)
+        .chain(screen.as_ref().map(|s| s.path))
+        .collect();
+    if let Err((message, code)) = check_master_output(out, "cdt", &inputs, force) {
         return fail(message, code);
     }
     let payload = match std::fs::read(code) {
         Ok(v) => v,
         Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
+    };
+    let picture = match screen.as_ref().map(|s| (s.path, std::fs::read(s.path))) {
+        None => Vec::new(),
+        Some((_, Ok(v))) => v,
+        Some((path, Err(e))) => {
+            return fail(&format!("cannot read {path}: {e}"), exit::INPUT);
+        }
     };
     // A name taken from the file is cut to fit; one asked for is not.
     let stem: String = out
@@ -4190,6 +4259,12 @@ fn cpc_tape(
         entry,
         name: name.unwrap_or(&stem),
         speed,
+        screen: screen.as_ref().map(|s| Screen {
+            data: &picture,
+            mode: s.mode,
+            palette: &s.palette,
+            border: s.border,
+        }),
     }) {
         Ok(v) => v,
         Err(e) => return fail(&e.message, basic_error_code(e.kind)),
@@ -4197,9 +4272,11 @@ fn cpc_tape(
     if let Err(e) = write_atomic(out, &built.bytes) {
         return fail(&e.to_string(), exit::OUTPUT);
     }
+    let mode = screen.as_ref().map(|s| s.mode);
     if fmt == AdfFormat::Json {
+        let mode = mode.map_or_else(|| "null".to_owned(), |m| m.to_string());
         println!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"amstrad-cpc\",\"format\":\"amstrad-cpc-cdt\",\"bytes\":{},\"name\":\"{}\",\"baud\":{},\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"amstrad-cpc\",\"format\":\"amstrad-cpc-cdt\",\"bytes\":{},\"name\":\"{}\",\"baud\":{},\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{},\"screen_mode\":{mode}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
@@ -4210,8 +4287,9 @@ fn cpc_tape(
             built.entry,
         );
     } else {
+        let screen = mode.map_or_else(String::new, |m| format!(" MODE {m} loading screen,"));
         println!(
-            "{output}: {} bytes; \"{}\", CODE {} bytes at {load_address} in {} block{}, started at {} ({} baud)",
+            "{output}: {} bytes; \"{}\",{screen} CODE {} bytes at {load_address} in {} block{}, started at {} ({} baud)",
             built.bytes.len(),
             built.name,
             payload.len(),

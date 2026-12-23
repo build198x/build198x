@@ -32,7 +32,7 @@ const BBC_LOAD: u32 = 0xFFFF_0E00;
 const BBC_EXECUTION: u32 = 0xFFFF_8023;
 
 /// Where Locomotive BASIC keeps a program, and so the address `SAVE` gives it.
-const CPC_LOAD: u16 = 0x0170;
+pub(crate) const CPC_LOAD: u16 = 0x0170;
 
 /// The address in each header of a plain-text file: the CPC464's cassette
 /// output buffer, which is where the ROM saved the text from. It matches a

@@ -1,12 +1,16 @@
 //! Master an Amstrad CPC program tape (`build198x tape --machine
-//! amstrad-cpc`): one machine-code file, in the cassette format the CPC's own
-//! firmware writes, so `RUN"` loads and starts it on an unmodified machine.
+//! amstrad-cpc`), in the cassette format the CPC's own firmware writes, so
+//! `RUN"` loads and starts it on an unmodified machine.
+//!
+//! Without a loading screen it is one machine-code file. With one it is three
+//! files: a BASIC loader, then the screen and the program.
 //!
 //! The cassette layout belongs to `format198x-amstrad-cpc-cassette` and the
 //! TZX/CDT container to `format198x-tzx`. This module joins them, and checks
 //! that the program fits where the firmware can load it.
 
-use crate::basic::Error;
+use crate::basic::{CPC_LOAD, CpcBasic, Error, Machine, lint};
+use format198x_amstrad_cpc_bas as bas;
 use format198x_amstrad_cpc_cassette::{
     BLOCK_GAP_MS, CassetteFile, FileType, LEADER_ONES, RECORD_GAP_MS, Record, RecordKind,
 };
@@ -20,6 +24,42 @@ pub const RAM_START: u32 = 0x0040;
 /// One past the last address a program can load at: the firmware's own
 /// variables start here (*CPC464 Firmware*, section 12.3).
 pub const RAM_END: u32 = 0xb100;
+
+/// Where the screen's memory starts.
+pub const SCREEN_START: u16 = 0xc000;
+
+/// The bytes a screen's memory holds, and how many there are up to the last
+/// one it shows. The 48 after that are spare.
+pub const SCREEN_LENGTHS: [usize; 2] = [0x4000, 0x3fd0];
+
+/// The names the loader looks for.
+const SCREEN_NAME: &str = "SCREEN";
+const CODE_NAME: &str = "CODE";
+
+/// How many inks a screen mode has: 16, 4 or 2 in modes 0 to 2.
+#[must_use]
+pub const fn inks(mode: u8) -> Option<usize> {
+    match mode {
+        0 => Some(16),
+        1 => Some(4),
+        2 => Some(2),
+        _ => None,
+    }
+}
+
+/// A picture to show while the program loads.
+#[derive(Debug, Clone, Copy)]
+pub struct Screen<'a> {
+    /// Screen memory from [`SCREEN_START`], one of [`SCREEN_LENGTHS`].
+    pub data: &'a [u8],
+    /// The mode it is for, 0 to 2.
+    pub mode: u8,
+    /// BASIC's colour number, 0 to 26, for each of the mode's inks; empty to
+    /// keep the machine's own.
+    pub palette: &'a [u8],
+    /// The border's colour, 0 to 26; `None` to keep the machine's own.
+    pub border: Option<u8>,
+}
 
 /// The speed the CLI names: `1000` or `2000`.
 #[must_use]
@@ -44,6 +84,8 @@ pub struct Options<'a> {
     pub name: &'a str,
     /// Recording speed.
     pub speed: Speed,
+    /// A loading screen, if it has one.
+    pub screen: Option<Screen<'a>>,
 }
 
 /// A mastered tape and what went onto it.
@@ -57,13 +99,16 @@ pub struct Built {
     pub entry: u16,
     /// How many blocks of up to 2 KB the program fills.
     pub blocks: u8,
+    /// The BASIC listing that leads a tape with a loading screen.
+    pub loader_source: Option<String>,
 }
 
 /// Compose the tape.
 ///
 /// # Errors
 /// Refuses an empty program, one outside the RAM the firmware frees for it, an
-/// entry outside the program, and a name the header can't hold.
+/// entry outside the program, a name the header can't hold, and a screen or
+/// palette that doesn't fit its mode.
 pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     let length = options.code.len();
     if length == 0 {
@@ -86,25 +131,92 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         )));
     }
     let name = tape_name(options.name)?;
-    let layout = |e| Error::build(format!("{e}"));
-    let records = CassetteFile {
-        name: name.clone().into_bytes(),
-        file_type: FileType::BINARY,
-        load_address: options.load_address,
-        entry_address: entry,
-        data: options.code.to_vec(),
-    }
-    .to_records()
-    .map_err(layout)?;
-    let blocks = u8::try_from(records.len() / 2)
+    let file = |name: &str, file_type, load_address, entry_address, data: &[u8]| {
+        CassetteFile {
+            name: name.as_bytes().to_vec(),
+            file_type,
+            load_address,
+            entry_address,
+            data: data.to_vec(),
+        }
+        .to_records()
+        .map_err(|e| Error::build(e.to_string()))
+    };
+    let program = |name| {
+        let (load, code) = (options.load_address, options.code);
+        file(name, FileType::BINARY, load, entry, code)
+    };
+    let (mut records, code, loader_source) = match options.screen {
+        None => (Vec::new(), program(&name)?, None),
+        Some(screen) => {
+            check_screen(&screen)?;
+            let source = loader(&screen);
+            let basic = CpcBasic::V1_0;
+            if let Some(first) = lint::check(Machine::AmstradCpc(basic), &source)?.first() {
+                return Err(Error::build(format!("the loader: {}", first.message)));
+            }
+            let stored = bas::tokenise(basic, &source)?.bytes;
+            let mut records = file(&name, FileType::BASIC, CPC_LOAD, 0, &stored)?;
+            let at = SCREEN_START;
+            records.extend(file(SCREEN_NAME, FileType::BINARY, at, at, screen.data)?);
+            (records, program(CODE_NAME)?, Some(source))
+        }
+    };
+    let blocks = u8::try_from(code.len() / 2)
         .map_err(|_| Error::build(format!("{length} bytes of CODE is too long for a tape")))?;
+    records.extend(code);
 
     Ok(Built {
         bytes: cdt(&records, options.speed)?,
         name,
         entry,
         blocks,
+        loader_source,
     })
+}
+
+fn check_screen(screen: &Screen<'_>) -> Result<(), Error> {
+    let Some(inks) = inks(screen.mode) else {
+        return Err(Error::argument(format!("MODE {} is not 0–2", screen.mode)));
+    };
+    if !SCREEN_LENGTHS.contains(&screen.data.len()) {
+        let [all, shown] = SCREEN_LENGTHS;
+        return Err(Error::input(
+            0,
+            format!(
+                "a CPC screen is {all} bytes, or the {shown} up to the last it shows; this one is {}",
+                screen.data.len()
+            ),
+        ));
+    }
+    if !screen.palette.is_empty() && screen.palette.len() != inks {
+        return Err(Error::argument(format!(
+            "MODE {} has {inks} inks; the palette gives {}",
+            screen.mode,
+            screen.palette.len()
+        )));
+    }
+    if let Some(colour) = (screen.palette.iter().chain(&screen.border)).find(|c| **c > 26) {
+        return Err(Error::argument(format!("colour {colour} is not 0–26")));
+    }
+    Ok(())
+}
+
+/// The BASIC program that shows the screen and starts the program. A `!`
+/// before a name stops the firmware printing its messages over the picture.
+/// `RUN` closes BASIC down before it loads machine code, so the program may
+/// load over this one.
+fn loader(screen: &Screen<'_>) -> String {
+    let mut lines = vec![format!("MODE {}", screen.mode)];
+    lines.extend(screen.border.map(|colour| format!("BORDER {colour}")));
+    lines.extend(
+        (screen.palette.iter().enumerate()).map(|(ink, colour)| format!("INK {ink},{colour}")),
+    );
+    lines.push(format!("LOAD \"!{SCREEN_NAME}\",&{SCREEN_START:X}"));
+    lines.push(format!("RUN \"!{CODE_NAME}\""));
+    (lines.iter().zip(1..))
+        .map(|(line, n)| format!("{} {line}\n", n * 10))
+        .collect()
 }
 
 /// The name as the header holds it, in capitals. The CPC464 ROM ignores case
@@ -176,7 +288,70 @@ mod tests {
             entry: None,
             name: "game",
             speed: Speed::Baud1000,
+            screen: None,
         }
+    }
+
+    fn files(cdt: &[u8]) -> Vec<CassetteFile> {
+        let records: Vec<Record> = (decode(cdt).unwrap().blocks.iter())
+            .filter(|b| b.id() == 0x11)
+            .map(|b| Record::decode(&b.payload()[18..]).unwrap())
+            .collect();
+        CassetteFile::read_all(&records).unwrap()
+    }
+
+    #[test]
+    fn a_loading_screen_goes_between_a_loader_and_the_program() {
+        let picture = vec![0x5a; 0x4000];
+        let mut o = options(&[0xc9]);
+        o.speed = Speed::Baud2000;
+        o.screen = Some(Screen {
+            data: &picture,
+            mode: 1,
+            palette: &[0, 26, 6, 24],
+            border: Some(0),
+        });
+        let built = build(&o).unwrap();
+        let source = "10 MODE 1\n20 BORDER 0\n30 INK 0,0\n40 INK 1,26\n50 INK 2,6\n60 INK 3,24\n\
+                      70 LOAD \"!SCREEN\",&C000\n80 RUN \"!CODE\"\n";
+        assert_eq!(built.loader_source.as_deref(), Some(source));
+        assert_eq!(built.blocks, 1, "the program's own");
+        let files = files(&built.bytes);
+        let summary: Vec<_> = (files.iter())
+            .map(|f| (f.name.as_slice(), f.file_type, f.load_address))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (&b"GAME"[..], FileType::BASIC, 0x0170),
+                (b"SCREEN", FileType::BINARY, 0xc000),
+                (b"CODE", FileType::BINARY, 0x4000),
+            ]
+        );
+        assert_eq!(files[1].data, picture);
+        assert_eq!(files[2].data, [0xc9]);
+    }
+
+    #[test]
+    fn a_loading_screen_must_fit_its_mode() {
+        let refusal = |length, mode, palette: &[u8], border| {
+            let picture = vec![0; length];
+            let mut o = options(&[0xc9]);
+            o.screen = Some(Screen {
+                data: &picture,
+                mode,
+                palette,
+                border,
+            });
+            build(&o).err().map(|e| e.message).unwrap_or_default()
+        };
+        assert_eq!(refusal(0x4000, 0, &[], None), "");
+        assert_eq!(refusal(0x3fd0, 2, &[0, 26], Some(26)), "");
+        assert!(refusal(0x4000, 3, &[], None).contains("MODE 3"));
+        assert!(refusal(16000, 1, &[], None).contains("this one is 16000"));
+        assert!(refusal(0x4000, 1, &[0, 1], None).contains("has 4 inks"));
+        assert!(refusal(0x4000, 2, &[0, 27], None).contains("colour 27"));
+        assert!(refusal(0x4000, 2, &[], Some(27)).contains("colour 27"));
     }
 
     #[test]
