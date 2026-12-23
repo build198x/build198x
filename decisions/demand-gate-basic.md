@@ -1,10 +1,11 @@
 # Decision: the BASIC build — Code198x's BASIC lessons book a listing-to-media verb
 
-**Status:** Active. Built 2026-09-26; BBC Micro added 2026-12-16. The
+**Status:** Active. Built 2026-09-26; BBC Micro added 2026-12-16; Amstrad CPC
+added 2026-12-23. The
 tokenisers live in Format198x as
 [`format198x-sinclair-zx-spectrum-bas`](https://github.com/format198x/format198x),
-`format198x-commodore-c64-bas` and `format198x-acorn-bbc-micro-bas`; `build198x basic` consumes them from
-crates.io.
+`format198x-commodore-c64-bas`, `format198x-acorn-bbc-micro-bas` and
+`format198x-amstrad-cpc-bas`; `build198x basic` consumes them from crates.io.
 
 **Date:** 2026-09-26.
 
@@ -16,6 +17,8 @@ Build198x turns a numbered BASIC listing into the file its machine loads:
   from the program's first line unless `--no-autorun` is given.
 - **Commodore 64:** a `.prg` at `$0801`, which the tokeniser already emits.
 - **BBC Micro:** a `.uef` tape holding the file BASIC II's `SAVE` would write.
+- **Amstrad CPC:** a `.cdt` tape holding the file Locomotive BASIC's `SAVE`
+  would write, or with `--ascii` the plain text `SAVE"name",A` would.
 
 `--machine` picks the machine, and the BASIC and the container follow from it.
 The design is in
@@ -39,6 +42,11 @@ asm198x. That need was present, not speculative, so the gate opens.
 The BBC Micro came in on the same need. Code198x agreed on 2026-12-16 to
 write BBC BASIC lessons next, loaded from tape on a Model B, and nothing in
 the family could turn a BBC listing into one.
+
+The Amstrad CPC opened by the owner's decision, not a consumer: the media work
+on a machine is completed rather than left part done, and the CPC already had
+a tape for machine code. It is the first machine here with more than one BASIC.
+`--dialect` picks 1.0 or 1.1, and 1.0 is the default because every model runs it.
 
 The browser package `@build198x/web` gained `buildBasic` on the same day.
 Code198x's courses check a learner's program in the page, so the page has to
@@ -65,13 +73,13 @@ because Build198x is a consumer that is not their producer.
 ## Scope fence
 
 **In:** stock-ROM tokenisation; a self-starting Spectrum TAP; a C64 PRG at
-`$0801`; a BBC Micro UEF tape; lint, which runs before every build so a Makefile cannot build a
+`$0801`; a BBC Micro UEF tape; an Amstrad CPC
+CDT tape, stored or plain text; lint, which runs before every build so a Makefile cannot build a
 listing that fails it.
 
 **Out until their own need arrives:** TZX, disk images, 128K-only keywords,
 loading screens for BASIC tapes, and every other machine. A machine with more
-than one BASIC adds a `--dialect` override when it is added; nothing here needs
-one yet.
+than one BASIC adds a `--dialect` override when it is added, as the CPC did.
 
 ## Next
 

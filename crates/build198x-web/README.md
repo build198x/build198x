@@ -121,7 +121,8 @@ const built = JSON.parse(buildBasic('acorn-bbc-micro', listing, 'train', false))
 ```
 
 `buildBasic(machine, source, name, autorun)` does what `build198x basic` does.
-The machine is `acorn-bbc-micro`, `commodore-c64` or `sinclair-zx-spectrum`.
+The machine is `acorn-bbc-micro`, `amstrad-cpc`, `commodore-c64` or
+`sinclair-zx-spectrum`. The Amstrad CPC's BASIC is version 1.0, the CPC464's.
 `name` is the tape's file name, and `autorun` makes a Spectrum tape run once
 loaded. A listing the machine's BASIC can store gives:
 

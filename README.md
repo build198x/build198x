@@ -36,7 +36,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
 
-**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, or a BBC Micro `.uef` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
+**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
 **`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
@@ -209,21 +209,30 @@ with `bg0` and `sp0`.
 build198x basic hello.bas --machine sinclair-zx-spectrum -o hello.tap
 build198x basic hello.bas --machine commodore-c64 -o hello.prg
 build198x basic hello.bas --machine acorn-bbc-micro -o hello.uef
+build198x basic hello.bas --machine amstrad-cpc -o hello.cdt
 build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 ```
 
-`--machine` picks the machine (`sinclair-zx-spectrum`, `commodore-c64` or
-`acorn-bbc-micro`); the
+`--machine` picks the machine (`sinclair-zx-spectrum`, `commodore-c64`,
+`acorn-bbc-micro` or `amstrad-cpc`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
 Spectrum, a `.prg` at `$0801` for the C64, a `.uef` tape for the BBC Micro
-(BASIC II on a Model B). An existing output is replaced
+(BASIC II on a Model B), a `.cdt` tape for the Amstrad CPC. An existing output is replaced
 only with `--force`; a Makefile rule can start with `rm -f $@` instead.
 
 A BBC Micro tape holds the same file BASIC's own `SAVE` would write. It can't
 start itself: load and run it with `CHAIN ""`. `--name` sets the name on a
 Spectrum or BBC Micro tape. The BBC Micro can't find a name with a space in
 it, so spaces become `_`.
+
+An Amstrad CPC tape holds the file `SAVE"name"` would write. Type `RUN"` and
+press a key to load and run it. `--ascii` writes the plain text
+`SAVE"name",A` would instead, which loads the same way. The machine then reads
+each line as if it were typed. `--dialect` picks the BASIC: `1.0`, the default, is the
+CPC464's and runs on every model; `1.1` adds the keywords of the 664 and 6128,
+such as `FRAME` and `FILL`. BASIC 1.0 takes those words for variables, so build
+a program that uses them with `--dialect 1.1`.
 
 **The listed form.** A source file is written exactly as the machine's own
 `LIST` command would display it, line by line. That is the binding rule (see

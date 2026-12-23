@@ -140,6 +140,63 @@ fn bbc_micro_listing_builds_a_uef_tape() {
 }
 
 #[test]
+fn cpc_listing_builds_a_cdt_tape_of_either_kind() {
+    let dir = TempDir::new("cpc");
+    std::fs::write(dir.path().join("a.bas"), "10 PRINT \"HELLO\"\n").expect("write listing");
+    std::fs::write(dir.path().join("frame.bas"), "10 FRAME:FILL 2\n").expect("write listing");
+    let build = |listing: &str, out: &str, more: &[&str]| {
+        let mut args = vec!["basic", listing, "--machine", "amstrad-cpc", "-o", out];
+        args.extend(more);
+        run_in(dir.path(), &args)
+    };
+    let tape = |out: &str| std::fs::read(dir.path().join(out)).expect("read cdt");
+    let holds = |tape: &[u8], text: &[u8]| tape.windows(text.len()).any(|w| w == text);
+
+    let (code, report, err) = build("a.bas", "a-long-tape-name.cdt", &[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(report.contains("amstrad-cpc BASIC, 1 lines"), "{report}");
+    let stored = tape("a-long-tape-name.cdt");
+    assert!(stored.starts_with(b"ZXTape!\x1a"));
+    assert!(holds(&stored, b"\x2cA-LONG-TAPE-NAME\x01\xff\x00"));
+    assert!(!holds(&stored, b"PRINT"), "stored as a token");
+
+    let (code, _, err) = build("a.bas", "text.cdt", &["--ascii", "--name", "hi"]);
+    assert_eq!(code, 0, "{err}");
+    let text = tape("text.cdt");
+    assert!(holds(&text, b"\x2cHI\0"));
+    assert!(holds(&text, b"\x1610 PRINT \"HELLO\"\r\n"));
+
+    let (code, _, err) = build("frame.bas", "frame.cdt", &["--dialect", "1.1"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(holds(&tape("frame.cdt"), &[0x0a, 0, 0xe0, 0x01]));
+
+    let (code, _, err) = build("a.bas", "b.cdt", &["--dialect", "2"]);
+    assert_eq!((code, err.contains("use 1.0 or 1.1")), (2, true), "{err}");
+    let (code, _, err) = build("a.bas", "b.uef", &[]);
+    assert_eq!((code, err.contains(".cdt")), (2, true), "{err}");
+}
+
+#[test]
+fn cpc_options_are_refused_for_other_machines() {
+    let dir = TempDir::new("cpc-only");
+    std::fs::write(dir.path().join("a.bas"), "10 PRINT\n").expect("write listing");
+    let c64 = [
+        "basic",
+        "a.bas",
+        "--machine",
+        "commodore-c64",
+        "-o",
+        "a.prg",
+    ];
+    for more in [&["--ascii"][..], &["--dialect", "1.0"]] {
+        let (code, _, err) = run_in(dir.path(), &[&c64[..], more].concat());
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("is for the Amstrad CPC"), "{err}");
+    }
+    assert!(!dir.path().join("a.prg").exists());
+}
+
+#[test]
 fn wrong_extension_and_bad_lines_fail_and_write_nothing() {
     let dir = TempDir::new("err");
     std::fs::write(dir.path().join("a.bas"), "  10 PRINT 1\nPRINT 2\n").expect("write listing");

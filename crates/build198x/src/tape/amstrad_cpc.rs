@@ -99,13 +99,8 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     let blocks = u8::try_from(records.len() / 2)
         .map_err(|_| Error::build(format!("{length} bytes of CODE is too long for a tape")))?;
 
-    let mut tape = vec![block(0x20, BLOCK_GAP_MS.to_le_bytes().to_vec())?];
-    for record in &records {
-        tape.push(turbo_block(record, options.speed)?);
-    }
-
     Ok(Built {
-        bytes: encode(&Tzx::new(Version::new(1, 20), tape)),
+        bytes: cdt(&records, options.speed)?,
         name,
         entry,
         blocks,
@@ -125,6 +120,15 @@ fn tape_name(name: &str) -> Result<String, Error> {
         )));
     }
     Ok(name.to_ascii_uppercase())
+}
+
+/// A `.cdt` of these records, after a short silence.
+pub(crate) fn cdt(records: &[Record], speed: Speed) -> Result<Vec<u8>, Error> {
+    let mut tape = vec![block(0x20, BLOCK_GAP_MS.to_le_bytes().to_vec())?];
+    for record in records {
+        tape.push(turbo_block(record, speed)?);
+    }
+    Ok(encode(&Tzx::new(Version::new(1, 20), tape)))
 }
 
 /// One record as a TZX turbo-speed block, with the gap that follows it.

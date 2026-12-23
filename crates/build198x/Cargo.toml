@@ -42,6 +42,7 @@ format198x-sinclair-zx-spectrum-tap = "0.4"
 format198x-amstrad-cpc-dsk = "0.1.0"
 # The Amstrad CPC tape master: the cassette layout, and the CDT container.
 format198x-amstrad-cpc-cassette = "0.1.0"
+format198x-amstrad-cpc-bas = "0.1.0"
 format198x-tzx = "0.2.0"
 # BBC BASIC, and the UEF tape the BBC Micro build writes it to.
 format198x-acorn-bbc-micro-bas = "0.1.0"
