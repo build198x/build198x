@@ -250,7 +250,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     }
 
     let mut bytes = loader.bytes;
-    bytes.extend(encode(&[
+    let blocks = encode(&[
         Header::new(
             HeaderKind::Code,
             &basic::tape_name(options.screen_name),
@@ -269,7 +269,9 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         )
         .block(),
         TapBlock::data(options.code.to_vec()),
-    ]));
+    ])
+    .map_err(|e| Error::build(e.to_string()))?;
+    bytes.extend(blocks);
 
     Ok(Built {
         bytes,

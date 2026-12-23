@@ -202,7 +202,8 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
             let bytes = encode(&[
                 Header::new(HeaderKind::Program, &tape_name(name), length, start, length).block(),
                 TapBlock::data(program.bytes.clone()),
-            ]);
+            ])
+            .map_err(|e| Error::build(e.to_string()))?;
             Ok(Built {
                 bytes,
                 lines,
