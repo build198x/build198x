@@ -3891,7 +3891,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         }
         let speed = match speed {
             None => build198x::tape::amstrad_cpc::Speed::default(),
-            Some(id) => match build198x::tape::amstrad_cpc::Speed::from_id(id) {
+            Some(id) => match build198x::tape::amstrad_cpc::speed_from_id(id) {
                 Some(speed) => speed,
                 None => return fail("--speed must be 1000 or 2000", exit::USAGE),
             },
