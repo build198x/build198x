@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1](https://github.com/build198x/build198x/compare/build198x-v0.9.0...build198x-v0.9.1) - 2026-12-23
+
+### Added
+
+- *(dfs)* make a BBC Micro disc that starts with SHIFT and BREAK
+
 ## [0.9.0](https://github.com/build198x/build198x/compare/build198x-v0.8.5...build198x-v0.9.0) - 2026-12-23
 
 ### Added
