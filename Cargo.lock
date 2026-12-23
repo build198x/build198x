@@ -45,6 +45,7 @@ dependencies = [
  "format198x-commodore-amiga-ilbm",
  "format198x-commodore-c64-art-studio",
  "format198x-commodore-c64-bas",
+ "format198x-commodore-c64-d64",
  "format198x-commodore-c64-koala",
  "format198x-nintendo-nes-tiles",
  "format198x-sega-master-system-tiles",
@@ -254,6 +255,12 @@ name = "format198x-commodore-c64-bas"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e24dd5eca584e085c2122a1f1b637e51711cf50f8a04343cb7627b4b1929e2ea"
+
+[[package]]
+name = "format198x-commodore-c64-d64"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "398f9b520ab2373fef98fb8b3c50ea0c7e19b3eb8bb3063f316a957e17a9e118"
 
 [[package]]
 name = "format198x-commodore-c64-koala"
