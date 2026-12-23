@@ -111,3 +111,21 @@ fn the_last_density_flag_wins() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(f.read("d.adf").len(), DD.len());
 }
+
+#[test]
+fn an_82_cylinder_disk_can_be_read() {
+    let f = Fixture::new("cylinders");
+    f.write("game", b"payload");
+    assert!(
+        f.run(&["master", "game", "-o", "disk.adf"])
+            .status
+            .success()
+    );
+    let mut img = f.read("disk.adf");
+    img.resize(923_648, 0xA7);
+    f.write("disk.adf", &img);
+
+    let info = f.run(&["info", "disk.adf"]);
+    assert!(info.status.success(), "{info:?}");
+    assert!(stdout(&info).contains("game"), "{}", stdout(&info));
+}
