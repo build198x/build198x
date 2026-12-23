@@ -66,11 +66,11 @@ on a real CPC.
 BASIC loader, because the CPC doesn't need one: `RUN"` on a machine-code file
 clears the machine, loads it and jumps to the entry address in its header.
 
-**The format is the firmware's own.** Its layout is in Amstrad's *CPC464
-Firmware* manual (1984), chapter 8. The gaps and trailer were measured from a
-tape the CPC464 ROM saved in MAME, and the unit tests hold that tape's headers
-and CRCs. Bit lengths are the plain 2:1 ratio, without the extra stretching the
-ROM applies to suit its recording circuit.
+**The format is the firmware's own**, and its layout belongs to
+[`format198x-amstrad-cpc-cassette`](https://crates.io/crates/format198x-amstrad-cpc-cassette).
+That crate is tested against files a CPC464 ROM saved. It was first written
+here and moved the same day, because byte layouts stay in Format198x. This tool
+puts the records in a `.cdt` and checks where the program loads.
 
 **The limits are the firmware's too.** `MC BOOT PROGRAM` frees &0040 to &B0FF
 (section 12.3). A program filling that range exactly loads with every byte
@@ -104,5 +104,6 @@ does (amended 2026-12-23). The tape master ingests a raw binary and its load
 address, with no dependency on Asm198x's tape serialiser. Byte layouts stay in
 Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
-and the TAP codec
-([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)).
+the TAP codec
+([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)),
+and the CPC's cassette files, named above.
