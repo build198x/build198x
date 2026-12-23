@@ -3749,7 +3749,8 @@ usage:
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it
-  acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it
+  acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
+                         With --screen, CHAIN \"\" shows the screen, then loads it
 
 On the Spectrum the loader is generated: it sets the colours, CLEARs below the CODE, loads the
 screen and the CODE, and calls the entry. --basic replaces it with your own
@@ -3758,7 +3759,7 @@ listing, used as written; the loader options below then do not apply.
 On the CPC the program must lie within 64-45311, the RAM the firmware frees.
 
 On the BBC Micro it must lie within 3584-31743 (&0E00-&7BFF), between the
-system's workspace and the MODE 7 screen. For a BASIC listing, use
+system's workspace and the MODE 7 screen, or below the loading screen. For a BASIC listing, use
 `build198x basic` instead.
 
 options for every machine:
@@ -3775,6 +3776,12 @@ Spectrum options:
   --border|--paper|--ink <0-7>   generated loader colours (default: 0)
   --code-name <name>       CODE block name (default: --name)
   --screen-name <name>     screen block name (default: screen)
+
+BBC Micro options:
+  --screen <screen.bin>    loading screen: the mode's screen memory
+  --screen-mode <0-7>      the mode it is for; needed with --screen
+  --palette <c,c,...>      a colour 0-15 for each of the mode's colours
+                           (default: the mode's own)
 
 CPC options:
   --speed 1000|2000        baud; 2000 halves the wait (default: 1000)";
@@ -3795,7 +3802,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     let (mut code, mut load, mut output, mut entry, mut screen, mut basic) =
         (None, None, None, None, None, None);
     let (mut model, mut name, mut code_name, mut screen_name) = (None, None, None, None);
-    let (mut machine, mut speed) = (None, None);
+    let (mut machine, mut speed, mut screen_mode, mut palette) = (None, None, None, None);
     let (mut border, mut paper, mut ink) = (None, None, None);
     let mut force = false;
     let mut i = 0;
@@ -3825,6 +3832,8 @@ fn tape_command(args: &[String]) -> ExitCode {
             "--paper" => &mut paper,
             "--ink" => &mut ink,
             "--speed" => &mut speed,
+            "--screen-mode" => &mut screen_mode,
+            "--palette" => &mut palette,
             other => {
                 return fail(
                     &format!("unknown argument `{other}`\n\n{TAPE_USAGE}"),
@@ -3880,9 +3889,17 @@ fn tape_command(args: &[String]) -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
+    if machine != "acorn-bbc-micro" {
+        let bbc_only = [("--screen-mode", screen_mode), ("--palette", palette)];
+        if let Some((flag, _)) = bbc_only.iter().find(|(_, given)| given.is_some()) {
+            return fail(&format!("{flag} is for the BBC Micro"), exit::USAGE);
+        }
+    }
     if machine != "sinclair-zx-spectrum" {
+        if machine == "amstrad-cpc" && screen.is_some() {
+            return fail("the CPC tape has no loading screen yet", exit::USAGE);
+        }
         let spectrum_only = [
-            ("--screen", screen),
             ("--basic", basic),
             ("--model", model),
             ("--code-name", code_name),
@@ -3898,7 +3915,30 @@ fn tape_command(args: &[String]) -> ExitCode {
             if speed.is_some() {
                 return fail("--speed is for the Amstrad CPC", exit::USAGE);
             }
-            return bbc_tape(code, load, entry, output, name, force, fmt);
+            let screen = match (screen, screen_mode, palette) {
+                (None, None, None) => None,
+                (None, _, _) => {
+                    return fail("--screen-mode and --palette need --screen", exit::USAGE);
+                }
+                (Some(path), mode, palette) => {
+                    let mode = mode
+                        .and_then(|m| m.parse().ok())
+                        .and_then(build198x::tape::acorn_bbc_micro::Mode::from_number);
+                    let Some(mode) = mode else {
+                        return fail("--screen needs --screen-mode 0 to 7", exit::USAGE);
+                    };
+                    let palette: Result<Vec<u8>, _> = palette
+                        .iter()
+                        .flat_map(|p| p.split(','))
+                        .map(str::parse)
+                        .collect();
+                    let Ok(palette) = palette else {
+                        return fail("--palette is colours 0 to 15, as in 0,1,3,7", exit::USAGE);
+                    };
+                    Some((path, mode, palette))
+                }
+            };
+            return bbc_tape(code, load, entry, output, name, screen, force, fmt);
         }
         let speed = match speed {
             None => build198x::tape::amstrad_cpc::Speed::default(),
@@ -4170,28 +4210,42 @@ fn cpc_tape(
     ExitCode::SUCCESS
 }
 
-/// The BBC Micro half of `build198x tape`: one machine-code file.
+/// The BBC Micro half of `build198x tape`: one machine-code file, with a
+/// loading screen and the loader that shows it if one is given.
+#[allow(clippy::too_many_arguments)]
 fn bbc_tape(
     code: &str,
     load_address: u16,
     entry: Option<u16>,
     output: &str,
     name: Option<&str>,
+    screen: Option<(&str, build198x::tape::acorn_bbc_micro::Mode, Vec<u8>)>,
     force: bool,
     fmt: AdfFormat,
 ) -> ExitCode {
-    use build198x::tape::acorn_bbc_micro::{Options, build};
+    use build198x::tape::acorn_bbc_micro::{Options, Screen, build};
     let fail = |message: &str, code| {
         eprintln!("build198x tape: {message}");
         ExitCode::from(code)
     };
     let out = Path::new(output);
-    if let Err((message, code)) = check_tape_output(out, "uef", &[code], force) {
+    let inputs: Vec<&str> = std::iter::once(code)
+        .chain(screen.as_ref().map(|(path, _, _)| *path))
+        .collect();
+    if let Err((message, code)) = check_tape_output(out, "uef", &inputs, force) {
         return fail(message, code);
     }
     let payload = match std::fs::read(code) {
         Ok(v) => v,
         Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
+    };
+    let picture = match screen.as_ref().map(|(path, _, _)| std::fs::read(path)) {
+        None => Vec::new(),
+        Some(Ok(v)) => v,
+        Some(Err(e)) => {
+            let path = inputs.last().copied().unwrap_or_default();
+            return fail(&format!("cannot read {path}: {e}"), exit::INPUT);
+        }
     };
     // A name taken from the file is made to fit; one asked for is not.
     let name = name.map_or_else(
@@ -4206,6 +4260,11 @@ fn bbc_tape(
         load_address,
         entry,
         name: &name,
+        screen: screen.as_ref().map(|(_, mode, palette)| Screen {
+            data: &picture,
+            mode: *mode,
+            palette,
+        }),
     }) {
         Ok(v) => v,
         Err(e) => return fail(&e.message, basic_error_code(e.kind)),
@@ -4213,9 +4272,11 @@ fn bbc_tape(
     if let Err(e) = write_atomic(out, &built.bytes) {
         return fail(&e.to_string(), exit::OUTPUT);
     }
+    let mode = screen.as_ref().map(|(_, mode, _)| mode.number);
     if fmt == AdfFormat::Json {
+        let mode = mode.map_or_else(|| "null".to_owned(), |m| m.to_string());
         println!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"acorn-bbc-micro\",\"format\":\"acorn-uef\",\"bytes\":{},\"name\":\"{}\",\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"acorn-bbc-micro\",\"format\":\"acorn-uef\",\"bytes\":{},\"name\":\"{}\",\"blocks\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{},\"screen_mode\":{mode}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
@@ -4225,8 +4286,9 @@ fn bbc_tape(
             built.entry,
         );
     } else {
+        let screen = mode.map_or_else(String::new, |m| format!(" MODE {m} loading screen,"));
         println!(
-            "{output}: {} bytes; \"{name}\", CODE {} bytes at {load_address} in {} block{}, started at {}",
+            "{output}: {} bytes; \"{name}\",{screen} CODE {} bytes at {load_address} in {} block{}, started at {}",
             built.bytes.len(),
             payload.len(),
             built.blocks,
