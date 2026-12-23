@@ -21,10 +21,11 @@ workspace's job, because Play198x is read-only.
    later consumes (origin brainstorm R6: shared layers throughout). This is
    recorded sharing, not scope drift.
 
-3. **Decode scope is bounded:** what our encoder emits, plus curated wild fixtures
-   (period-produced files committed as decode-only test data with provenance).
-   Robust arbitrary-wild-file decoding (truncated variants, packer quirks beyond
-   the spec'd format) is Play198x's problem space, not this workspace's.
+3. **Decode scope is bounded:** what our encoder emits, plus files saved by the
+   period programs. The decoders live in Format198x, which tests them on
+   private collections of those files and publishes the results. Robust
+   arbitrary-wild-file decoding (truncated variants, packer quirks beyond the
+   spec'd format) is Play198x's problem space, not this workspace's.
 
 4. **Writing existing media out in another format is conversion, and belongs
    here.** Play198x is a player and inspector: it reads media and writes none.
@@ -38,5 +39,5 @@ workspace's job, because Play198x is read-only.
 - **"Add a `view` subcommand"** — no; that's Play198x. Preview renders *the file
   just produced*, in the same invocation or from the report's output path.
 - **"Add an export command to Play198x"** — no; that's conversion, for here.
-- **"Harden the decoder for every wild file in TOSEC"** — out of scope; curated
-  fixtures only. File gaps as Play198x roster notes instead.
+- **"Harden the decoder for every wild file in TOSEC"** — out of scope; see
+  clause 3. File gaps as Play198x roster notes instead.
