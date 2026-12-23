@@ -15,6 +15,7 @@ build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a 
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
+build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 disk
 ```
 
 ## The tools
@@ -38,6 +39,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
 
 **`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
+
+**`d64`** — masters a C64 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -360,6 +363,31 @@ The picture takes none of it.
 
 The image is one side of 40 tracks in the CPC's data format, with 178 KB for
 files.
+
+## C64 disks
+
+```sh
+build198x d64 --code game.prg -o game.d64
+build198x d64 --code game.bin --load-address 49152 -o game.d64
+build198x d64 --basic game.bas --screen title.koa -o game.d64
+```
+
+This masters a 1541 disk. The player types `LOAD"*",8` and then `RUN`.
+
+`--code` takes an assembled program. A `.prg` holds its own load address, and any
+other file needs `--load-address`. If the program loads at 2049 (`$0801`) and
+starts with its own BASIC line, `RUN` starts it directly. Any other program gets
+a small loader, which starts it at `--entry` or at its first byte.
+
+`--basic` takes a numbered listing, which must pass the lint rules above.
+
+`--screen` shows a picture while either kind loads. It takes the Koala Painter
+or Art Studio file that `build198x image` makes, and `--border` sets the border's
+colour. The screen goes back to normal before the program starts.
+
+A program must lie within 2049–53247 (`$0801`–`$CFFF`), or end by 52223
+(`$CBFF`) with a loading screen. It can load beneath the BASIC ROM
+(40960–49151), but can't start there.
 
 ## Exit codes
 
