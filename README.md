@@ -293,7 +293,7 @@ code for the same kind of failure, so a script can act on the code alone.
 
 Three bands: **asset conversion** (graphics, audio, palettes), **data packing** (crunchers, level/tilemap packers), and **media mastering** (disk and tape images, bootable media — ADF, D64, TAP, and friends). It meets [Asm198x](https://github.com/asm198x) at the program-framing handoff: Asm198x emits the program, Build198x masters it onto media.
 
-The wider roster stays demand-gated: each tool starts when its own concrete need fires, never speculatively. A **membership test** keeps the scope honest — a tool belongs here only if it *converts, packs, or masters build inputs into machine-ready data or media*. Assembly is Asm198x; emulation is Emu198x; cataloguing is Cat198x; playback of existing media is Play198x.
+The wider roster stays demand-gated: each tool starts when its own concrete need fires, never speculatively. A **membership test** keeps the scope honest — a tool belongs here only if it *converts, packs, or masters build inputs into machine-ready data or media*, or [exports existing media to another format](decisions/play198x-boundary.md). Assembly is Asm198x; emulation is Emu198x; cataloguing is Cat198x; playback of existing media is Play198x.
 
 ## Two rules, inherited from Asm198x
 
