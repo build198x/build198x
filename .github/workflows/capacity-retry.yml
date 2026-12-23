@@ -22,3 +22,6 @@ jobs:
       checks: read
       contents: read
     uses: stevehill1981/198x-workflows/.github/workflows/capacity-retry.yml@v1
+    with:
+      # An audit checks a published release, so later commits don't replace it.
+      after-new-commits: '["Audit workflows"]'
