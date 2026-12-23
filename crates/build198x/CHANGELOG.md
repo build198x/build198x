@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/build198x/build198x/compare/build198x-v0.9.1...build198x-v0.10.0) - 2026-12-23
+
+### Added
+
+- *(amsdos)* make an Amstrad CPC disc that RUN"DISC starts
+- *(tape)* show a loading screen on an Amstrad CPC tape
+- *(basic)* put Amstrad CPC BASIC listings on tape
+
 ## [0.9.1](https://github.com/build198x/build198x/compare/build198x-v0.9.0...build198x-v0.9.1) - 2026-12-23
 
 ### Added
