@@ -2,22 +2,31 @@ name: Audit workflows
 
 # The #65 audit (docs/plans/2026-11-30-workflow-audit.md): install a published
 # release on every packaged host, run three curriculum workflows with the same
-# assembled inputs, and compare. Manual only; it is not a release gate.
+# assembled inputs, and compare.
+#
+# It starts by itself after a Release run succeeds. build198x and build198x-adf
+# release separately at the same version, so the run that finds both published
+# does the audit. It is not a release gate: the archives, npm, Homebrew and
+# crates.io never wait for it. A failure opens an issue, or adds a comment if
+# that version already has one.
+#
+# A release recovered by running the Release workflow by hand doesn't start it;
+# run this by hand for that version. Runs by hand report only in the run itself.
 on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       release:
         description: Published version to audit, without the v (both tools)
         required: true
-        default: 0.2.17
       code_samples_ref:
-        description: code198x/code-samples commit the inputs come from
-        required: true
-        default: b8013a2e227afac58b256dceeec72a8b09aff053
+        description: code198x/code-samples commit the inputs come from (blank for the usual one)
+        required: false
       asm198x:
-        description: Asm198x version that assembles the inputs once
-        required: true
-        default: 0.0.78
+        description: Asm198x version that assembles the inputs once (blank for the usual one)
+        required: false
 
 concurrency:
   group: audit-workflows-${{ github.run_id }}
@@ -26,14 +35,62 @@ concurrency:
 permissions:
   contents: read
 
+# The inputs stay the same from release to release, so a changed output is
+# Build198x's doing. scripts/audit/expected-inputs.json holds their hashes.
+env:
+  CODE_SAMPLES_REF: ${{ inputs.code_samples_ref || 'b8013a2e227afac58b256dceeec72a8b09aff053' }}
+  ASM198X: ${{ inputs.asm198x || '0.0.78' }}
+
 jobs:
+  release:
+    name: Find the release to audit
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - name: Find a version with both tools published
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          RUN_REF: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            tag="build198x-v$INPUT_RELEASE"
+          else
+            tag="$RUN_REF"
+          fi
+          if ! [[ "$tag" =~ ^build198x(-adf)?-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "$tag is not a build198x or build198x-adf release; nothing to audit."
+            [ "$EVENT" != workflow_dispatch ]
+            exit
+          fi
+          version="${BASH_REMATCH[2]}"
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          for package in build198x build198x-adf; do
+            if ! grep -Fxq "$package-v$version" <<< "$published"; then
+              echo "$package $version is not published; nothing to audit yet."
+              [ "$EVENT" != workflow_dispatch ]
+              exit
+            fi
+          done
+          echo "Auditing $version."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   inputs:
     name: Assemble inputs
+    needs: release
+    if: needs.release.outputs.version != ''
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      ASM198X: ${{ inputs.asm198x }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -41,13 +98,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: code198x/code-samples
-          ref: ${{ inputs.code_samples_ref }}
+          ref: ${{ env.CODE_SAMPLES_REF }}
           path: code-samples
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Install Asm198x ${{ inputs.asm198x }}
+      - name: Install Asm198x ${{ env.ASM198X }}
         shell: bash
         run: |
           set -euo pipefail
@@ -67,7 +124,7 @@ jobs:
 
   host:
     name: Run on ${{ matrix.target }}
-    needs: inputs
+    needs: [release, inputs]
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -81,7 +138,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE: ${{ inputs.release }}
+      RELEASE: ${{ needs.release.outputs.version }}
       TARGET: ${{ matrix.target }}
       ARCHIVE: ${{ matrix.archive }}
     steps:
@@ -97,7 +154,7 @@ jobs:
           path: audit-inputs
       # The Releases-page route the README gives for every host: download the
       # archive, check its published SHA-256, unpack it.
-      - name: Install the published ${{ inputs.release }} archives
+      - name: Install the published ${{ needs.release.outputs.version }} archives
         shell: bash
         run: |
           set -euo pipefail
@@ -145,3 +202,51 @@ jobs:
         with:
           name: audit-baseline
           path: baseline
+
+  # A run GitHub found no runner for is cancelled, and capacity-retry.yml runs
+  # it again. That is reported only once the last of its five attempts is spent.
+  report:
+    name: Report a failure
+    needs: [release, inputs, host, compare]
+    if: >-
+      always() && github.event_name == 'workflow_run' &&
+      (contains(needs.*.result, 'failure') ||
+       (contains(needs.*.result, 'cancelled') && github.run_attempt >= 5))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: audit-baseline
+          path: baseline
+      - name: Open an issue, or add to the one that is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release.outputs.version || github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          RESULTS: "inputs ${{ needs.inputs.result }}, hosts ${{ needs.host.result }}, comparison ${{ needs.compare.result }}"
+        run: |
+          set -euo pipefail
+          title="Release audit failed: $VERSION"
+          {
+            echo "The audit of the published $VERSION archives did not pass: $RESULTS."
+            echo
+            echo "[Read the run]($RUN_URL). The release itself was not held back."
+            if [ -f baseline/summary.md ]; then
+              printf '\n<details><summary>Results by host</summary>\n\n'
+              head -c 50000 baseline/summary.md
+              printf '\n</details>\n'
+            fi
+          } > body.md
+          open=$(gh issue list --state open --limit 200 --json number,title |
+            jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file body.md
+          else
+            gh issue create --title "$title" --label bug --body-file body.md
+          fi

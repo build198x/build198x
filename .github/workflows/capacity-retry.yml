@@ -8,7 +8,7 @@ name: Retry runner shortages
 # explains the rules.
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, Audit workflows]
     types: [completed]
 
 permissions: {}
