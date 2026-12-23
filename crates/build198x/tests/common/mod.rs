@@ -1,6 +1,5 @@
 //! Shared helpers for the integration tests: fixture paths, golden
-//! byte-fixture comparison, the wild-file discovery loop, and palette
-//! lookup.
+//! byte-fixture comparison, and palette lookup.
 
 #![allow(dead_code)] // Each test target uses a subset of these helpers.
 
@@ -52,43 +51,5 @@ pub fn assert_golden(name: &str, actual: &[u8]) {
             expected.len(),
             actual.len()
         );
-    }
-}
-
-/// Decode every file in `tests/fixtures/wild/{subdir}/` with `decode`,
-/// panicking on the first failure. An absent or empty directory passes with
-/// a note — the curated TOSEC pulls are a tracked follow-up.
-pub fn decode_wild_dir<E: std::fmt::Debug>(subdir: &str, decode: impl Fn(&[u8]) -> Result<(), E>) {
-    let dir = fixtures().join("wild").join(subdir);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        eprintln!(
-            "wild fixture dir {} absent; passing with a note (curated pulls are a tracked follow-up)",
-            dir.display()
-        );
-        return;
-    };
-    let mut decoded = 0usize;
-    for entry in entries {
-        let path = entry.expect("read wild fixture dir entry").path();
-        let hidden = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_none_or(|n| n.starts_with('.'));
-        if hidden || !path.is_file() {
-            continue;
-        }
-        let bytes = std::fs::read(&path).expect("read wild fixture");
-        if let Err(e) = decode(&bytes) {
-            panic!("wild fixture {} failed to decode: {e:?}", path.display());
-        }
-        decoded += 1;
-    }
-    if decoded == 0 {
-        eprintln!(
-            "no wild fixtures in {}; passing with a note (curated pulls are a tracked follow-up)",
-            dir.display()
-        );
-    } else {
-        eprintln!("decoded {decoded} wild fixture(s) from {}", dir.display());
     }
 }
