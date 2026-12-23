@@ -275,6 +275,75 @@ fn a_cpc_tape_reports_what_went_onto_it() {
 }
 
 #[test]
+fn a_cpc_loading_screen_goes_between_a_loader_and_the_program() {
+    let f = Fixture::new("cpc-screen");
+    std::fs::write(f.0.join("title.bin"), vec![0x5a; 16384]).expect("write screen");
+    let screen = ["--screen", "title.bin", "--screen-mode", "1"];
+    let more = [
+        "--palette",
+        "0,26,6,24",
+        "--border",
+        "0",
+        "--format",
+        "json",
+    ];
+    let out = cpc(&f, &[&screen[..], &more[..4]].concat());
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("MODE 1 loading screen, CODE 6 bytes"));
+    let out = cpc(&f, &[&["--force"], &screen[..], &more[..]].concat());
+    let report = String::from_utf8(out.stdout).expect("UTF-8");
+    assert!(report.contains("\"screen_mode\":1"), "{report}");
+    let tape = f.read("out.cdt");
+    let find = |name: &[u8]| tape.windows(name.len()).position(|w| w == name);
+    let (loader, picture, code) = (
+        find(b"\x2cOUT\0"),
+        find(b"\x2cSCREEN\0"),
+        find(b"\x2cCODE\0"),
+    );
+    assert!(loader.is_some() && loader < picture && picture < code);
+
+    for (extra, status) in [
+        (&["--screen", "title.bin"][..], 2),
+        (&["--screen", "title.bin", "--screen-mode", "3"], 2),
+        (&["--screen-mode", "1"], 2),
+        (&["--border", "0"], 2),
+        (
+            &[
+                "--screen",
+                "title.bin",
+                "--screen-mode",
+                "1",
+                "--palette",
+                "1,2",
+            ],
+            2,
+        ),
+        (
+            &[
+                "--screen",
+                "title.bin",
+                "--screen-mode",
+                "2",
+                "--border",
+                "27",
+            ],
+            2,
+        ),
+        (&["--screen", "code.bin", "--screen-mode", "1"], 3),
+        (&["--screen", "absent.bin", "--screen-mode", "1"], 3),
+    ] {
+        let out = cpc(&f, &[&["--force"], extra].concat());
+        assert_eq!(
+            out.status.code(),
+            Some(status),
+            "{extra:?}: {}",
+            stderr(&out)
+        );
+    }
+    assert_eq!(f.read("out.cdt"), tape);
+}
+
+#[test]
 fn cpc_refusals_leave_an_existing_tape_alone() {
     let f = Fixture::new("cpc-refuse");
     assert!(cpc(&f, &[]).status.success());
