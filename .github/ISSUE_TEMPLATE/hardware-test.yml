@@ -1,0 +1,66 @@
+name: Real machine test
+description: Tell us how a file from the hardware test pack behaved on a real machine
+title: "Hardware test: "
+labels: ["hardware test"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for testing. Passes are as useful as failures.
+  - type: dropdown
+    id: file
+    attributes:
+      label: Which file did you try?
+      options:
+        - spectrum-plus3-all-banks.dsk
+        - spectrum-plus3.dsk
+        - spectrum-128k.tap
+        - spectrum-48k.tap
+        - cpc.dsk
+        - cpc.cdt
+        - c64.d64
+        - c64.tap
+        - c64-8k.crt
+        - c64-16k.crt
+        - bbc.ssd
+        - bbc.uef
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: What happened?
+      options:
+        - PASS
+        - FAIL
+        - Something else, such as an error, a crash or a wrong picture
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Which machine?
+      description: The exact model, and anything added to it.
+      placeholder: Spectrum +3, PAL, no add-ons
+    validations:
+      required: true
+  - type: input
+    id: loaded
+    attributes:
+      label: How did you load it?
+      description: A real disk or cassette, or the device you used instead.
+      placeholder: A real 3-inch disk in the +3's own drive
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: >-
+        If it failed, the numbers on the screen, or what you saw. You can drag a
+        photo in here.
+  - type: input
+    id: version
+    attributes:
+      label: Build198x version
+      description: The files on our website were made with 0.12.2. Change this only if you built your own.
+      value: "0.12.2"

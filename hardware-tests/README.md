@@ -22,7 +22,7 @@ Start with the machine switched off and on again.
 | File | Machine | To start it | Loading picture | Takes about |
 |---|---|---|---|---|
 | `spectrum-48k.tap` | Any 48K or 128K Spectrum | `LOAD ""`, or Tape Loader on a 128K model | 8 colour bars | 2 minutes |
-| `spectrum-128k.tap` | 128K, +2, +2A, +3 | Tape Loader | 8 colour bars | 3 minutes |
+| `spectrum-128k.tap` | 128K, +2, +2A, +3 | Tape Loader, or Loader on a +2A or +3 | 8 colour bars | 3 minutes |
 | `spectrum-plus3.dsk` | +3 | Loader | 8 colour bars | 30 seconds |
 | `spectrum-plus3-all-banks.dsk` | +3 | Loader | 8 colour bars | 90 seconds |
 | `cpc.cdt` | CPC 464, or another CPC with a cassette deck | `RUN"`, then PLAY and any key | Black, red, green, white | 5 minutes |
@@ -48,7 +48,7 @@ which you used.
 
 ## Reporting a result
 
-[Open an issue](https://github.com/build198x/build198x/issues/new) with:
+[Open an issue](https://github.com/build198x/build198x/issues/new?template=hardware-test.yml) with:
 
 - the file, and the Build198x version it was made with
 - the machine and model, with any add-ons
