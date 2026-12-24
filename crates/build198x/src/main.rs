@@ -4948,6 +4948,9 @@ fn basic_text(
 ) -> String {
     let autorun = match built.autorun {
         Some(line) => format!("runs from line {line}"),
+        None if built.bytes.starts_with(b"C64-TAPE-RAW") => {
+            "start it with SHIFT and RUN/STOP".to_owned()
+        }
         None => "does not run by itself".to_owned(),
     };
     format!(

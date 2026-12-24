@@ -122,6 +122,7 @@ fn c64_listing_builds_a_tape_when_the_output_is_one() {
     let (code, out, err) = build("my_game");
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("commodore-c64 BASIC, 1 lines"), "{out}");
+    assert!(out.contains("start it with SHIFT and RUN/STOP"), "{out}");
     let tape = std::fs::read(dir.path().join("my_game.tap")).expect("read tape");
     assert!(tape.starts_with(b"C64-TAPE-RAW\x01"));
     assert_eq!(build("MY-GAME").0, 0);
