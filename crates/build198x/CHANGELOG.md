@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2](https://github.com/build198x/build198x/compare/build198x-v0.12.1...build198x-v0.12.2) - 2026-12-24
+
+### Added
+
+- fill banks 0 and 7 together from a +3 disk
+
 ## [0.12.1](https://github.com/build198x/build198x/compare/build198x-v0.12.0...build198x-v0.12.1) - 2026-12-24
 
 ### Added
