@@ -12,6 +12,9 @@ pattern, and shows the answer.
 
 So far they have only been run in emulators.
 
+[Download the pack](https://github.com/build198x/build198x/releases/download/build198x-v0.12.2/build198x-hardware-test-pack.zip), made with Build198x 0.12.2,
+or [build it yourself](#building-the-pack).
+
 ## Running them
 
 Start with the machine switched off and on again.
