@@ -49,7 +49,16 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
-**`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
+**`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
+
+For a 128K program, `--model 128k` lets `--bank` fill the extra memory banks. Repeat it for each bank, and add `@` and an address if the file doesn't load at 49152:
+
+```sh
+build198x tape --machine sinclair-zx-spectrum --model 128k --code game.bin --load-address 32768 \
+  --bank 1=music.bin --bank 3=levels.bin@50000 -o game.tap
+```
+
+The banks are 0, 1, 3, 4, 6 and 7. Banks 2 and 5 are always in view, so their bytes go in `--code`, and so can bank 0's. The program starts with bank 0 in view and paging still on. If bank 7's file goes past 56063, the end of the second screen, the program starts with interrupts off. On a +2A or +3 the ROM's interrupt routine lowers the byte at 58880 (`$E600`) in that bank whenever it isn't zero, so use your own interrupt routine or leave that byte alone. A tape that fills all 128K takes about 13 minutes.
 
 On the Amstrad CPC (`--machine amstrad-cpc`) it writes a `.cdt` of one machine-code file, in the format the CPC's own firmware saves, so `RUN"` loads and starts it (on a 664 or 6128, type `|TAPE` first):
 
@@ -337,8 +346,28 @@ The tool writes the BASIC loader. It sets the colours, shows the loading screen
 if you give one, loads the program and calls `--entry`, or the program's first
 byte. The screen is a 6,912-byte `.scr`, which `build198x image` makes. The
 program must fit between the loader and the top of memory: 24016-65535 always
-does. For a program that uses the 128K's other memory banks, write your own
-loader.
+does, if it uses no extra memory banks.
+
+`--bank` fills the +3's extra memory banks, as it does on a 128K tape:
+
+```sh
+build198x plus3 --code game.bin --load-address 32768 \
+  --bank 1=music.bin --bank 3=levels.bin@50000 -o game.dsk
+```
+
+The banks are 0, 1, 3, 4, 6 and 7, and the program starts with bank 0 in view
+and paging still on. Filling bank 1 erases the RAM disk. Bank 7 is special,
+because the +3's disk system keeps its own data there, past the second screen.
+If bank 7's file goes past 56063, then:
+
+- the program starts with interrupts off, and can't use the disk system
+- the same addresses must be free in bank 0, where the file waits until every
+  other one has loaded
+- the ROM's interrupt routine lowers the byte at 58880 (`$E600`) in bank 7
+  whenever it isn't zero, so use your own or leave that byte alone
+
+[#222](https://github.com/build198x/build198x/issues/222) covers filling both
+banks from a disk.
 
 `--basic` puts your own listing on the disk instead:
 

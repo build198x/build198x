@@ -54,8 +54,23 @@ Gloaming first opened this gate (2026-07-03). It is being removed from the
 curriculum, so it is no longer the consumer.
 
 Named future consumers, *not* opened by this record: TZX with turbo or custom
-loaders, multiload, 128K paging, and other machines' tapes. Each fires its own
+loaders, multiload, and other machines' tapes. Each fires its own
 gate when real.
+
+## The Spectrum 128K (2026-12-24)
+
+The owner asked for this to complete the Spectrum's media
+(build198x/build198x#219). `--model 128k` and `--bank` put files in the extra RAM
+banks. The generated loader pages each one in from BASIC and loads it at its own
+address, which works because the tape routines don't touch paging.
+
+Nothing uses bank 7 while a 128K loads a tape. A +2A or +3 lowers one byte of it,
+&E600, in its interrupt routine. So a bank 7 that goes past the second screen
+gets a short starter that stops interrupts and puts the byte back. The reasons
+are in [`demand-gate-plus3.md`](demand-gate-plus3.md).
+
+A tape that fills every bank loaded with every byte correct on a 128K and a +2A
+in MAME 0.289.
 
 ## The Amstrad CPC (2026-12-23)
 
@@ -158,12 +173,12 @@ NTSC machines should read them too, but that hasn't been tried.
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
 the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
-and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud,
+and 16K models, and the 128K's extra banks. In, for the CPC: one machine-code file at 1000 or 2000 baud,
 with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
 screen and its generated loader. In, for the C64: one program at the KERNAL's
 own speed, with a generated loader if it needs one. Out until their own gates fire: Spectrum TZX,
-turbo loaders, multiload, copy protection, 128K, authored loaders for the CPC
+turbo loaders, multiload, copy protection, authored loaders for the CPC
 and the BBC Micro, C64 fast loaders and loading screens, 300 baud, locked files,
 and other machines' tape formats.
 

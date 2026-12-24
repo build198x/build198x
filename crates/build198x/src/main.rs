@@ -3649,6 +3649,85 @@ fn adf_verb_usage(verb: &str) -> String {
 
 // --- basic: a BASIC listing to the file its machine loads ---
 
+/// A `--bank` value: which bank, where its block goes and the file it is in.
+struct BankArg<'a> {
+    number: u8,
+    address: u16,
+    path: &'a str,
+}
+
+/// Read `<n>=<file>` or `<n>=<file>@<address>`. A file whose own name ends in
+/// `@` and digits needs its address given too.
+fn bank_arg(value: &str) -> Result<BankArg<'_>, String> {
+    let bad = || format!("--bank `{value}` is not <bank>=<file>[@address]");
+    let (number, rest) = value.split_once('=').ok_or_else(bad)?;
+    let number = number.parse().map_err(|_| bad())?;
+    let (path, address) = match rest.rsplit_once('@') {
+        Some((path, digits))
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            let address = digits
+                .parse()
+                .map_err(|_| format!("--bank address {digits} is not 49152..65535"))?;
+            (path, address)
+        }
+        _ => (rest, build198x::spectrum_banks::BANK_START),
+    };
+    if path.is_empty() {
+        return Err(bad());
+    }
+    Ok(BankArg {
+        number,
+        address,
+        path,
+    })
+}
+
+/// Read each bank's file, in the order given.
+fn read_banks(banks: &[BankArg<'_>]) -> Result<Vec<Vec<u8>>, String> {
+    let read = |bank: &BankArg<'_>| {
+        std::fs::read(bank.path).map_err(|e| format!("cannot read {}: {e}", bank.path))
+    };
+    banks.iter().map(read).collect()
+}
+
+/// Pair the banks with their files' bytes.
+fn bank_blocks<'a>(
+    banks: &[BankArg<'_>],
+    bytes: &'a [Vec<u8>],
+) -> Vec<build198x::spectrum_banks::Bank<'a>> {
+    (banks.iter().zip(bytes))
+        .map(|(bank, bytes)| build198x::spectrum_banks::Bank {
+            number: bank.number,
+            address: bank.address,
+            bytes,
+        })
+        .collect()
+}
+
+/// The banks in a report: JSON objects, or text to follow the CODE's.
+fn banks_report(banks: &[build198x::spectrum_banks::Bank<'_>], fmt: AdfFormat) -> String {
+    let parts = banks.iter().map(|bank| {
+        let (number, address, length) = (bank.number, bank.address, bank.bytes.len());
+        if fmt == AdfFormat::Json {
+            format!("{{\"bank\":{number},\"load_address\":{address},\"length\":{length}}}")
+        } else {
+            format!("; bank {number}: {length} bytes at {address}")
+        }
+    });
+    let parts: Vec<String> = parts.collect();
+    if fmt == AdfFormat::Json {
+        format!("[{}]", parts.join(","))
+    } else {
+        let note = if banks.iter().any(|bank| bank.takes_over()) {
+            "; starts with interrupts off"
+        } else {
+            ""
+        };
+        format!("{}{note}", parts.concat())
+    }
+}
+
 const PLUS3_USAGE: &str =
     "build198x plus3 — master a Spectrum +3 disk that the Loader menu option starts
 
@@ -3671,6 +3750,14 @@ loader options:
   --name <name>            names the CODE's file: its first eight letters and
                            digits, then .BIN (default: the output file's stem)
   --border|--paper|--ink <0-7>   the loader's colours (default: 0)
+  --bank <n>=<file>[@address]    also fill one of the 128K's RAM banks: 0, 1, 3, 4,
+                           6 or 7. The file loads at 49152 unless you give an
+                           address. Repeat it for each bank.
+
+The program starts with bank 0 in view and paging on. Bank 7 past the second
+screen (56064 and up) is +3DOS's workspace. If --bank 7 fills any of it, the
+program starts with interrupts off and can't use the disk system afterwards,
+and the same addresses must be free in bank 0.
 
 options:
   --format text|json       report format (default: text)
@@ -3692,12 +3779,15 @@ fn plus3_command(args: &[String]) -> ExitCode {
 }
 
 fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
-    use build198x::plus3::{AUTHORED_CODE_FILE, Loader, SCREEN_FILE, build, code_file_name};
+    use build198x::plus3::{
+        AUTHORED_CODE_FILE, Loader, SCREEN_FILE, build_with_banks, code_file_name,
+    };
     let usage = |message: String| (message, exit::USAGE);
     let (fmt, args) = adf_take_format(args).map_err(usage)?;
     let (mut basic, mut code, mut output, mut load) = (None, None, None, None);
     let (mut screen, mut entry, mut name) = (None, None, None);
     let (mut border, mut paper, mut ink) = (None, None, None);
+    let mut banks = Vec::new();
     let mut force = false;
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
@@ -3705,6 +3795,13 @@ fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
             "--help" | "-h" => return Ok(PLUS3_USAGE.to_owned()),
             "--force" => {
                 force = true;
+                continue;
+            }
+            "--bank" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| usage("--bank needs a value".to_owned()))?;
+                banks.push(bank_arg(value).map_err(usage)?);
                 continue;
             }
             "--basic" => &mut basic,
@@ -3743,6 +3840,7 @@ fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
             ("--border", border),
             ("--paper", paper),
             ("--ink", ink),
+            ("--bank", banks.first().map(|bank| bank.path)),
         ];
         if let Some((flag, _)) = generated_only.iter().find(|(_, value)| value.is_some()) {
             return Err(usage(format!(
@@ -3766,7 +3864,9 @@ fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
         colour("--ink", ink)?,
     );
     let out = Path::new(output);
-    let inputs: Vec<&str> = [Some(code), basic, screen].into_iter().flatten().collect();
+    let inputs: Vec<&str> = ([Some(code), basic, screen].into_iter().flatten())
+        .chain(banks.iter().map(|bank| bank.path))
+        .collect();
     check_master_output(out, "dsk", &inputs, force)
         .map_err(|(message, code)| (message.to_owned(), code))?;
     let read = |path: &str| {
@@ -3796,14 +3896,17 @@ fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
             generated_name.as_str(),
         ),
     };
-    let built =
-        build(loader, &payload, load).map_err(|e| (e.to_string(), basic_error_code(e.kind)))?;
+    let bank_bytes = read_banks(&banks).map_err(|e| (e, exit::INPUT))?;
+    let banks = bank_blocks(&banks, &bank_bytes);
+    let built = build_with_banks(loader, &payload, load, &banks)
+        .map_err(|e| (e.to_string(), basic_error_code(e.kind)))?;
     write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
+    let banks = banks_report(&banks, fmt);
     Ok(if fmt == AdfFormat::Json {
         let entry = (built.entry).map_or_else(|| "null".to_owned(), |entry| entry.to_string());
         let screen = screen.map_or_else(|| "null".to_owned(), |_| format!("\"{SCREEN_FILE}\""));
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"format\":\"standard-dsk-plus3-180k\",\"bytes\":{},\"basic_file\":\"DISK\",\"code_file\":\"{code_file}\",\"screen_file\":{screen},\"autorun\":{},\"basic_length\":{},\"code_length\":{},\"load_address\":{load},\"entry\":{entry}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"format\":\"standard-dsk-plus3-180k\",\"bytes\":{},\"basic_file\":\"DISK\",\"code_file\":\"{code_file}\",\"screen_file\":{screen},\"autorun\":{},\"basic_length\":{},\"code_length\":{},\"load_address\":{load},\"entry\":{entry},\"banks\":{banks}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
@@ -3821,7 +3924,7 @@ fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
             ""
         };
         format!(
-            "{output}: {} bytes; DISK autorun {};{shown} {code_file} {} bytes at {load}{started}",
+            "{output}: {} bytes; DISK autorun {};{shown} {code_file} {} bytes at {load}{started}{banks}",
             built.bytes.len(),
             built.autorun,
             payload.len(),
@@ -3869,7 +3972,14 @@ options for every machine:
 Spectrum options:
   --screen <screen.scr>    6912-byte loading screen (default: a test card)
   --basic <loader.bas>     your own loader instead of the generated one
-  --model 48k|16k          Spectrum model, which sets the top of RAM (default: 48k)
+  --model 48k|16k|128k     Spectrum model, which sets the top of RAM (default: 48k)
+  --bank <n>=<file>[@address]    also fill one of the 128K's RAM banks: 0, 1, 3, 4,
+                           6 or 7. The file loads at 49152 unless you give an
+                           address. Repeat it for each bank;
+                           needs --model 128k. The program starts with bank 0
+                           in view and paging on, and with interrupts off if
+                           bank 7's file goes past 56063
+
   --border|--paper|--ink <0-7>   generated loader colours (default: 0)
   --code-name <name>       CODE block name (default: --name)
   --screen-name <name>     screen block name (default: screen)
@@ -3907,6 +4017,7 @@ fn tape_command(args: &[String]) -> ExitCode {
     let (mut model, mut name, mut code_name, mut screen_name) = (None, None, None, None);
     let (mut machine, mut speed, mut screen_mode, mut palette) = (None, None, None, None);
     let (mut border, mut paper, mut ink) = (None, None, None);
+    let mut banks = Vec::new();
     let mut force = false;
     let mut i = 0;
     while i < args.len() {
@@ -3918,6 +4029,17 @@ fn tape_command(args: &[String]) -> ExitCode {
             "--force" => {
                 force = true;
                 i += 1;
+                continue;
+            }
+            "--bank" => {
+                let Some(value) = args.get(i + 1) else {
+                    return fail("--bank needs a value", exit::USAGE);
+                };
+                match bank_arg(value) {
+                    Ok(bank) => banks.push(bank),
+                    Err(message) => return fail(&message, exit::USAGE),
+                }
+                i += 2;
                 continue;
             }
             "--machine" => &mut machine,
@@ -3952,6 +4074,20 @@ fn tape_command(args: &[String]) -> ExitCode {
             return fail(&format!("{} given twice", args[i - 1]), exit::USAGE);
         }
         i += 1;
+    }
+    if !banks.is_empty() {
+        if machine.is_some_and(|machine| machine != "sinclair-zx-spectrum") {
+            return fail("--bank is for the Spectrum", exit::USAGE);
+        }
+        if basic.is_some() {
+            return fail(
+                "--bank is for the generated loader; with --basic your listing pages the banks",
+                exit::USAGE,
+            );
+        }
+        if model != Some("128k") {
+            return fail("--bank needs --model 128k", exit::USAGE);
+        }
     }
     if machine == Some("commodore-c64") {
         let others = [
@@ -4076,11 +4212,13 @@ fn tape_command(args: &[String]) -> ExitCode {
     if speed.is_some() {
         return fail("--speed is for the Amstrad CPC", exit::USAGE);
     }
-    let model = match model {
-        None => build198x::tape::sinclair_zx_spectrum::Model::K48,
-        Some(id) => match build198x::tape::sinclair_zx_spectrum::Model::from_id(id) {
+    // Outside its extra banks a 128K has a 48K's memory.
+    let model_id = model.unwrap_or("48k");
+    let model = match model_id {
+        "128k" => build198x::tape::sinclair_zx_spectrum::Model::K48,
+        id => match build198x::tape::sinclair_zx_spectrum::Model::from_id(id) {
             Some(m) => m,
-            None => return fail("--model must be 48k or 16k", exit::USAGE),
+            None => return fail("--model must be 48k, 16k or 128k", exit::USAGE),
         },
     };
     if basic.is_some() {
@@ -4117,7 +4255,9 @@ fn tape_command(args: &[String]) -> ExitCode {
     let code_name = code_name.map_or_else(|| name.clone(), str::to_owned);
     let screen_name = screen_name.unwrap_or("screen");
 
-    let inputs: Vec<&str> = [Some(code), screen, basic].into_iter().flatten().collect();
+    let inputs: Vec<&str> = ([Some(code), screen, basic].into_iter().flatten())
+        .chain(banks.iter().map(|bank| bank.path))
+        .collect();
     if let Err((message, code)) = check_master_output(out, "tap", &inputs, force) {
         return fail(message, code);
     }
@@ -4153,7 +4293,12 @@ fn tape_command(args: &[String]) -> ExitCode {
             entry,
         },
     };
-    let built = match build198x::tape::sinclair_zx_spectrum::build(
+    let bank_bytes = match read_banks(&banks) {
+        Ok(v) => v,
+        Err(e) => return fail(&e, exit::INPUT),
+    };
+    let banks = bank_blocks(&banks, &bank_bytes);
+    let built = match build198x::tape::sinclair_zx_spectrum::build_with_banks(
         &build198x::tape::sinclair_zx_spectrum::Options {
             code: &payload,
             load_address: load,
@@ -4164,6 +4309,7 @@ fn tape_command(args: &[String]) -> ExitCode {
             code_name: &code_name,
             screen_name,
         },
+        &banks,
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -4184,12 +4330,12 @@ fn tape_command(args: &[String]) -> ExitCode {
     let number = |v: Option<u16>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
     if fmt == AdfFormat::Json {
         println!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{}\",\"format\":\"zx-spectrum-tap\",\"bytes\":{},\"model\":\"{}\",\"loader\":\"{}\",\"autorun\":{},\"loader_length\":{},\"clear\":{},\"screen\":\"{}\",\"code_length\":{},\"load_address\":{},\"entry\":{}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{}\",\"format\":\"zx-spectrum-tap\",\"bytes\":{},\"model\":\"{}\",\"loader\":\"{}\",\"autorun\":{},\"loader_length\":{},\"clear\":{},\"screen\":\"{}\",\"code_length\":{},\"load_address\":{},\"entry\":{},\"banks\":{}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             machine,
             built.bytes.len(),
-            model.id(),
+            model_id,
             if basic.is_some() {
                 "authored"
             } else {
@@ -4206,6 +4352,7 @@ fn tape_command(args: &[String]) -> ExitCode {
             payload.len(),
             load,
             number(built.entry),
+            banks_report(&banks, fmt),
         );
     } else {
         let call = built
@@ -4217,7 +4364,7 @@ fn tape_command(args: &[String]) -> ExitCode {
             "SCREEN$"
         };
         println!(
-            "{output}: {} bytes; {} loader, {screen}, CODE {} bytes at {load}{call} ({})",
+            "{output}: {} bytes; {} loader, {screen}, CODE {} bytes at {load}{call}{} ({})",
             built.bytes.len(),
             if basic.is_some() {
                 "authored"
@@ -4225,7 +4372,8 @@ fn tape_command(args: &[String]) -> ExitCode {
                 "generated"
             },
             payload.len(),
-            model.id().to_uppercase(),
+            banks_report(&banks, fmt),
+            model_id.to_uppercase(),
         );
     }
     ExitCode::SUCCESS

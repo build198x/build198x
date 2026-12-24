@@ -6,7 +6,8 @@
 //! never rewrites that, so its file names, `CLEAR` and `USR` are its author's.
 
 use crate::basic::{Error, Machine, lint};
-use crate::tape::sinclair_zx_spectrum::PROG;
+use crate::spectrum_banks::{self as banked, Bank, Pager, Plan};
+use crate::tape::sinclair_zx_spectrum::{PROG, basic_lines};
 use format198x_amstrad_cpc_dsk::plus3::{self, File};
 use format198x_sinclair_zx_spectrum_scr as scr;
 
@@ -16,6 +17,12 @@ const LOADER_FILE: &str = "DISK";
 pub const SCREEN_FILE: &str = "SCREEN.SCR";
 /// The CODE's file name when the loader is authored.
 pub const AUTHORED_CODE_FILE: &str = "DIAG.BIN";
+
+/// The file of machine code that puts each bank in place.
+const PAGER_FILE: &str = "PAGER.BIN";
+/// One past the highest address the stack may use when +3DOS is called
+/// directly (*ZX Spectrum +3* manual, part 27).
+const DOS_STACK_LIMIT: u16 = 0xbfe0;
 
 /// Bytes the generated loader needs between the end of its own program and
 /// the CODE, for BASIC's workspace and the stack `CLEAR` puts there. Measured
@@ -65,9 +72,37 @@ pub struct Built {
 /// for a generated loader a screen that is not 6912 bytes, an entry outside
 /// the CODE and CODE too low for the loader to `CLEAR` beneath.
 pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built, Error> {
+    build_with_banks(loader, code, load_address, &[])
+}
+
+/// Master a disk that also fills some of the 128K's extra RAM banks. The
+/// program starts with bank 0 paged in. If a block
+/// [takes over](Bank::takes_over) bank 7, interrupts are off and +3DOS can no
+/// longer be used.
+///
+/// # Errors
+/// As [`build`]. Also refuses banks with an authored loader, blocks that don't
+/// fit their bank or that overlap, and a bank 7 that takes over while its
+/// addresses are in use in bank 0, where it has to wait.
+pub fn build_with_banks(
+    loader: Loader<'_>,
+    code: &[u8],
+    load_address: u16,
+    banks: &[Bank<'_>],
+) -> Result<Built, Error> {
     if code.is_empty() {
         return Err(Error::input(0, "the CODE is empty"));
     }
+    let end = u32::from(load_address).saturating_add(u32::try_from(code.len()).unwrap_or(u32::MAX));
+    let extent = (u32::from(load_address), end);
+    let plan = banked::plan(banks, extent)?;
+    plan.check_disk(extent)?;
+    if !banks.is_empty() && matches!(loader, Loader::Authored(_)) {
+        return Err(Error::argument(
+            "banks need the generated loader, which puts them in place",
+        ));
+    }
+    let mut pager = None;
     let listing;
     let (source, entry, screen, code_file) = match loader {
         Loader::Authored(source) => (source, None, None, AUTHORED_CODE_FILE),
@@ -104,13 +139,27 @@ pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built
                     "entry {entry} is outside the CODE, which occupies {load_address}–{last}"
                 )));
             }
-            listing = generated_loader(
-                [border, paper, ink],
-                load_address,
-                entry,
-                screen.is_some(),
-                code_file,
-            );
+            let colours = [border, paper, ink];
+            listing = if banks.is_empty() {
+                generated_loader(colours, load_address, entry, screen.is_some(), code_file)
+            } else {
+                let length = banked::pager(&plan, 0, entry).bytes.len();
+                let origin = load_address
+                    .min(DOS_STACK_LIMIT)
+                    .saturating_sub(u16::try_from(length).unwrap_or(u16::MAX));
+                let routines = banked::pager(&plan, origin, entry);
+                let source = banked_loader(
+                    colours,
+                    origin,
+                    entry,
+                    screen.is_some(),
+                    code_file,
+                    &plan,
+                    &routines,
+                );
+                pager = Some((origin, routines.bytes));
+                source
+            };
             (listing.as_str(), Some(entry), screen, code_file)
         }
     };
@@ -127,7 +176,8 @@ pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built
         _ => return Err(Error::input(0, "BASIC loader is empty")),
     };
     if entry.is_some() {
-        let floor = minimum_load_address(program.bytes.len());
+        let pager_length = pager.as_ref().map_or(0, |(_, bytes)| bytes.len());
+        let floor = minimum_load_address(program.bytes.len() + pager_length);
         if u32::from(load_address) < floor {
             return Err(Error::build(format!(
                 "CODE at {load_address} is too low: the loader needs memory below it to CLEAR and LOAD; load it at {floor} or above"
@@ -136,6 +186,17 @@ pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built
     }
     let basic = plus3::basic(&program.bytes, autorun).map_err(Error::build)?;
     let code = plus3::code(code, load_address).map_err(Error::build)?;
+    let pager = pager
+        .filter(|(_, bytes)| !bytes.is_empty())
+        .map(|(origin, bytes)| plus3::code(&bytes, origin))
+        .transpose()
+        .map_err(Error::build)?;
+    let bank_files = (plan.extra.iter().chain(&plan.zero).chain(&plan.last))
+        .map(|bank| {
+            let bytes = plus3::code(bank.bytes, bank.address).map_err(Error::build)?;
+            Ok((bank_file_name(bank), bytes))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     let screen = screen
         .map(|screen| plus3::code(screen, 16384))
         .transpose()
@@ -154,6 +215,13 @@ pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built
         name: code_file,
         bytes: &code,
     });
+    if let Some(pager) = &pager {
+        files.push(File {
+            name: PAGER_FILE,
+            bytes: pager,
+        });
+    }
+    files.extend(bank_files.iter().map(|(name, bytes)| File { name, bytes }));
     Ok(Built {
         bytes: plus3::master(&files).map_err(Error::build)?,
         autorun,
@@ -189,6 +257,45 @@ fn generated_loader(
          {show}  30 LOAD \"{code_file}\"CODE \n  \
          40 RANDOMIZE USR {entry}\n"
     )
+}
+
+/// The standard loader for a disk with banks. +3 BASIC always loads into bank
+/// 0, so each block goes there first and a routine moves it. What stays in
+/// bank 0 follows, then a bank 7 that ends +3DOS's use of the machine.
+fn banked_loader(
+    [border, paper, ink]: [u8; 3],
+    origin: u16,
+    entry: u16,
+    screen: bool,
+    code_file: &str,
+    plan: &Plan<'_>,
+    pager: &Pager,
+) -> String {
+    let clear = origin.saturating_sub(1);
+    let load = |file: &str| format!("LOAD \"{file}\"CODE ");
+    let call = |address: u16| format!("RANDOMIZE USR {address}");
+    let mut lines = vec![format!(
+        "BORDER {border}: PAPER {paper}: INK {ink}: CLEAR {clear}"
+    )];
+    if screen {
+        lines.push(format!("LOAD \"{SCREEN_FILE}\"SCREEN$ "));
+    }
+    if !pager.bytes.is_empty() {
+        lines.push(load(PAGER_FILE));
+    }
+    lines.extend(pager.cache_off.map(call));
+    for (bank, address) in plan.extra.iter().zip(&pager.extra) {
+        lines.push(load(&bank_file_name(bank)));
+        lines.push(call(*address));
+    }
+    lines.push(load(code_file));
+    lines.extend((plan.zero.iter().chain(&plan.last)).map(|bank| load(&bank_file_name(bank))));
+    lines.push(call(pager.last.unwrap_or(entry)));
+    basic_lines(&lines)
+}
+
+fn bank_file_name(bank: &Bank<'_>) -> String {
+    format!("BANK{}.BIN", bank.number)
 }
 
 /// A +3DOS file name for the CODE, made from any text: its first eight letters
@@ -244,6 +351,81 @@ mod tests {
         assert!(with(floor - 1, None).is_err());
         assert!(with(65535, None).is_ok());
         assert!(build(generated(None, None), &[0; 2], 65535).is_err());
+    }
+
+    #[test]
+    fn a_bank_7_past_the_second_screen_is_moved_last() {
+        let full = [0; 16384];
+        let bank = |number, bytes| Bank {
+            number,
+            address: 49152,
+            bytes,
+        };
+        let banks = [bank(7, &full[..]), bank(1, &full[..])];
+        let plan = banked::plan(&banks, (32768, 32769)).unwrap();
+        let pager = banked::pager(&plan, 32000, 32768);
+        let source = banked_loader([0; 3], 32000, 32768, false, "GAME.BIN", &plan, &pager);
+        let (cache, one, seven) = (
+            pager.cache_off.unwrap(),
+            pager.extra[0],
+            pager.last.unwrap(),
+        );
+        assert_eq!(
+            source,
+            format!(
+                "  10 BORDER 0: PAPER 0: INK 0: CLEAR 31999\n  \
+                 20 LOAD \"PAGER.BIN\"CODE \n  \
+                 30 RANDOMIZE USR {cache}\n  \
+                 40 LOAD \"BANK1.BIN\"CODE \n  \
+                 50 RANDOMIZE USR {one}\n  \
+                 60 LOAD \"GAME.BIN\"CODE \n  \
+                 70 LOAD \"BANK7.BIN\"CODE \n  \
+                 80 RANDOMIZE USR {seven}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn bank_0_alone_needs_no_pager() {
+        let zero = Bank {
+            number: 0,
+            address: 50000,
+            bytes: &[1],
+        };
+        let build = |banks: &[Bank<'_>]| {
+            build_with_banks(generated(None, None), &[0xc9], 32768, banks).unwrap()
+        };
+        let (with, without) = (build(&[zero]).bytes, build(&[]).bytes);
+        let has = |bytes: &[u8], name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
+        assert!(has(&with, b"BANK0   BIN") && !has(&with, b"PAGER   BIN"));
+        assert!(!has(&without, b"BANK0   BIN"));
+    }
+
+    #[test]
+    fn banks_are_refused_when_the_loader_cannot_place_them() {
+        let full = [0; 16384];
+        let seven = [Bank {
+            number: 7,
+            address: 49152,
+            bytes: &full,
+        }];
+        let source = Loader::Authored("  10 STOP\n");
+        assert!(build_with_banks(source, &[0xc9], 32768, &seven).is_err());
+        let code = vec![0; 32768];
+        assert!(build_with_banks(generated(None, None), &code, 32768, &seven).is_err());
+        let one = [Bank {
+            number: 1,
+            ..seven[0]
+        }];
+        let clash = Loader::Generated {
+            border: 0,
+            paper: 0,
+            ink: 0,
+            entry: None,
+            screen: None,
+            code_file: "BANK1.BIN",
+        };
+        assert!(build_with_banks(clash, &[0xc9], 32768, &one).is_err());
     }
 
     #[test]
