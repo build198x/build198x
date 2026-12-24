@@ -475,7 +475,7 @@ not the 16K one, because it expects a 16K file to hold two 8K halves.
 The tapes, disks and cartridges above have been checked in emulators, not yet on
 real hardware. If you have a Spectrum, CPC, C64 or BBC Micro, the
 [hardware test pack](hardware-tests/README.md) has files that check themselves
-and show PASS or FAIL.
+and show PASS or FAIL. [Download it here](https://github.com/build198x/build198x/releases/download/build198x-v0.12.2/build198x-hardware-test-pack.zip).
 
 ## Exit codes
 
