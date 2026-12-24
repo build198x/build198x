@@ -1,11 +1,12 @@
-//! Master a C64 disk whose program `LOAD"*",8` and `RUN` start
+//! Master a C64 or VIC-20 disk whose program `LOAD"*",8` and `RUN` start
 //! (`build198x d64`).
 //!
 //! The disk layout belongs to `format198x-commodore-c64-d64`, and the loader
-//! that a disk may need to `c64`. This module names the files.
+//! that a disk may need to `c64` and `vic20`. This module names the files.
 
 use crate::basic::Error;
-use crate::c64::{CODE_NAME, File, Program, Screen, files};
+use crate::c64::{CODE_NAME, File, Files, Program, Screen, files};
+use crate::vic20::{self, Memory};
 use format198x_commodore_c64_d64::{D64Program, master};
 
 /// The first file's name, and the disk's, unless told otherwise.
@@ -34,13 +35,30 @@ pub fn build(
     screen: Option<&Screen<'_>>,
     name: &str,
 ) -> Result<Built, Error> {
+    check_name(name)?;
+    compose(files(program, screen)?, name)
+}
+
+/// Compose a disk for a VIC-20, which reads the same disks.
+///
+/// # Errors
+/// Refuses whatever [`vic20::files`] does, and a name [`build`] would.
+pub fn build_vic_20(program: &Program<'_>, memory: Memory, name: &str) -> Result<Built, Error> {
+    check_name(name)?;
+    compose(vic20::files(program, memory)?, name)
+}
+
+fn check_name(name: &str) -> Result<(), Error> {
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b" .-".contains(&b);
     if name.is_empty() || name.len() > 16 || name.trim() != name || !name.bytes().all(allowed) {
         return Err(Error::argument(format!(
             "disk name `{name}` must be 1 to 16 capital letters, digits, spaces, full stops and hyphens"
         )));
     }
-    let files = files(program, screen)?;
+    Ok(())
+}
+
+fn compose(files: Files, name: &str) -> Result<Built, Error> {
     if files.code.is_some() && name == CODE_NAME {
         return Err(Error::argument(format!(
             "disk name `{name}` is one the loader uses"

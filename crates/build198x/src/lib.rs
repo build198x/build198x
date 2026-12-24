@@ -41,3 +41,4 @@ mod plus3_reader;
 pub mod spectrum_banks;
 pub mod tape;
 pub mod tiles;
+pub mod vic20;

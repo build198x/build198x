@@ -102,3 +102,34 @@ fn refusals_leave_an_existing_cartridge_alone() {
         assert_eq!(f.read(), b"keep", "{args:?}");
     }
 }
+
+#[test]
+fn a_vic_20_cartridge_is_a_crt_or_a_bare_rom() {
+    let f = Fixture::new("vic-20");
+    let run = |args: &[&str]| {
+        let vic = ["crt", "--machine", "commodore-vic-20", "--code", "code.bin"];
+        Command::new(env!("CARGO_BIN_EXE_build198x"))
+            .current_dir(&f.0)
+            .args(vic)
+            .args(["--load-address", "40992"])
+            .args(args)
+            .output()
+            .expect("run CLI")
+    };
+    let read = |name: &str| std::fs::read(f.0.join(name)).expect("file");
+    let out = run(&["-o", "out.crt", "--format", "json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    assert!(
+        report.contains("\"format\":\"commodore-vic-20-crt\""),
+        "{report}"
+    );
+    assert!(run(&["-o", "out.a0"]).status.success());
+    assert!(run(&["-o", "out.ROM"]).status.success());
+    let rom = read("out.a0");
+    assert_eq!((rom.len(), rom[0x20]), (0x2000, 0x60));
+    assert!(rom == read("out.ROM") && read("out.crt").ends_with(&rom));
+    let named = run(&["-o", "out.a0", "--name", "GAME", "--force"]);
+    assert_eq!(named.status.code(), Some(2), "a ROM has no name");
+    assert_eq!(run(&["-o", "out.bin"]).status.code(), Some(2));
+}

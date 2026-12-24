@@ -1,17 +1,17 @@
-//! `build198x d64`: a C64 disk that `LOAD"*",8` and `RUN` start.
+//! `build198x d64`: a C64 or VIC-20 disk that `LOAD"*",8` and `RUN` start.
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use build198x::c64::{Program, Screen};
-use build198x::d64::{DEFAULT_NAME, build};
+use build198x::d64::{DEFAULT_NAME, build, build_vic_20};
 
 use crate::{
     AdfFormat, adf_take_format, basic_error_code, check_master_output, exit, json_escape,
-    write_atomic,
+    vic_20_memory, write_atomic,
 };
 
-const USAGE: &str = "build198x d64 — master a C64 disk that LOAD\"*\",8 and RUN start
+const USAGE: &str = "build198x d64 — master a C64 or VIC-20 disk that LOAD\"*\",8 and RUN start
 
 usage:
   build198x d64 --code <game.prg> -o <out.d64> [options]
@@ -23,11 +23,20 @@ A machine-code program must lie within 2049-53247 ($0801-$CFFF), or up to
 52223 ($CBFF) with a loading screen. One that loads at 2049 and starts with its
 own BASIC line runs as it is; any other gets a small loader.
 
+For a VIC-20, give --machine commodore-vic-20, and --ram if the program needs
+RAM added. The program must lie within 4097-7679 ($1001-$1DFF), 1025-7679
+($0401-$1DFF) with 3k, or from 4609 ($1201) to 16383, 24575 or 32767 with 8k,
+16k or 24k. The disk works only with the RAM it was made for. There is no
+loading screen.
+
 options:
+  --machine <id>           commodore-c64 (default) or commodore-vic-20
+  --ram <size>             RAM added to the VIC-20: none (default), 3k, 8k, 16k
+                           or 24k
   --name <name>            the program's and the disk's name, up to 16 capital
                            letters, digits, spaces, full stops and hyphens
                            (default: GAME)
-  --screen <picture>       loading screen: a Koala Painter or Art Studio file,
+  --screen <picture>       C64 loading screen: a Koala Painter or Art Studio file,
                            as `build198x image` makes
   --border <0-15>          the border's colour while it loads (default: 0)
   --format text|json       report format (default: text)
@@ -36,7 +45,7 @@ options:
 options with --code:
   --load-address <decimal> where a raw file loads; a .prg says so itself
   --entry <decimal>        address the program starts at (default: its own BASIC
-                           line at 2049, or the load address)";
+                           line, or the load address)";
 
 pub(super) fn command(args: &[String]) -> ExitCode {
     match run(args) {
@@ -79,6 +88,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let (format, args) = adf_take_format(args).map_err(usage)?;
     let (mut code, mut basic, mut load, mut entry) = (None, None, None, None);
     let (mut output, mut name, mut screen, mut border) = (None, None, None, None);
+    let (mut machine, mut ram) = (None, None);
     let mut force = false;
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
@@ -88,6 +98,8 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
                 force = true;
                 continue;
             }
+            "--machine" => &mut machine,
+            "--ram" => &mut ram,
             "--code" => &mut code,
             "--basic" => &mut basic,
             "--load-address" => &mut load,
@@ -108,6 +120,24 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let Some(output) = output else {
         return Err(usage(format!("-o is required\n\n{USAGE}")));
     };
+    let machine = machine.unwrap_or("commodore-c64");
+    let memory = match machine {
+        "commodore-vic-20" => Some(vic_20_memory(ram)?),
+        "commodore-c64" if ram.is_some() => {
+            return Err(usage("--ram is for the VIC-20".to_owned()));
+        }
+        "commodore-c64" => None,
+        other => {
+            return Err(usage(format!(
+                "unknown machine `{other}` (use commodore-c64 or commodore-vic-20)"
+            )));
+        }
+    };
+    if memory.is_some() && screen.is_some() {
+        return Err(usage(
+            "there is no loading screen for the VIC-20".to_owned(),
+        ));
+    }
     let address = |flag: &str, value: Option<&str>| -> Result<Option<u16>, (String, u8)> {
         (value.map(str::parse).transpose())
             .map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
@@ -158,7 +188,12 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             .map_err(|_| (format!("{source} is not UTF-8 text"), exit::INPUT))?;
         Program::Basic(&listing)
     };
-    let built = build(&program, screen.as_ref(), name.unwrap_or(DEFAULT_NAME)).map_err(|e| {
+    let name = name.unwrap_or(DEFAULT_NAME);
+    let built = match memory {
+        Some(memory) => build_vic_20(&program, memory, name),
+        None => build(&program, screen.as_ref(), name),
+    };
+    let built = built.map_err(|e| {
         let line = if e.line > 0 {
             format!("{source}:{}: ", e.line)
         } else {
@@ -175,7 +210,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             })
             .collect();
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"commodore-c64\",\"format\":\"commodore-c64-d64\",\"bytes\":{},\"run\":[\"LOAD\\\"*\\\",8\",\"RUN\"],\"files\":[{}]}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{machine}\",\"format\":\"commodore-c64-d64\",\"bytes\":{},\"run\":[\"LOAD\\\"*\\\",8\",\"RUN\"],\"files\":[{}]}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),

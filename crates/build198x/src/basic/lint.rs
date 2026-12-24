@@ -93,7 +93,7 @@ pub fn check(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
                 }
             }
         }
-        Machine::CommodoreC64 => {
+        Machine::CommodoreC64 | Machine::CommodoreVic20(_) => {
             let mut names = C64Names::default();
             for (index, raw) in numbered_lines(source) {
                 let lexed = c64::lex_line(raw).map_err(|e| at_line(index, e.message))?;
@@ -158,7 +158,7 @@ pub fn fix(machine: Machine, source: &str) -> Result<Option<String>, Error> {
                     .collect();
                 zx::list_line(lexed.number, &body)
             }
-            Machine::CommodoreC64 => {
+            Machine::CommodoreC64 | Machine::CommodoreVic20(_) => {
                 let lexed = c64::lex_line(raw).map_err(|e| at_line(index, e.message))?;
                 let body: Vec<u8> = lexed.pieces.into_iter().flat_map(|p| p.bytes).collect();
                 c64::list_line(lexed.number, &body)
@@ -201,7 +201,7 @@ fn at_line(index: usize, message: String) -> Error {
 fn listing_form(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
     let listed = match machine {
         Machine::SinclairZxSpectrum => zx::listed_form(source)?,
-        Machine::CommodoreC64 => c64::listed_form(source)?,
+        Machine::CommodoreC64 | Machine::CommodoreVic20(_) => c64::listed_form(source)?,
         Machine::AcornBbcMicro => bbc::listed_form(source)?,
         Machine::AmstradCpc(basic) => cpc::listed_form(basic, source)?,
     };

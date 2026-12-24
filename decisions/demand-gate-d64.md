@@ -40,6 +40,12 @@ goes on it.
 Programs filling `$0801` to `$CBFF` with a picture, and `$0801` to `$CFFF`
 without, loaded with every byte correct in Emu198x and MAME.
 
+## The VIC-20 (2026-12-24)
+
+`--machine commodore-vic-20` makes the same disk with a loader for that machine.
+[The tape's record](demand-gate-tape-master.md) covers the choices and what has
+been run.
+
 ## Out of scope
 
 Fast loaders, sprites and music while loading, extra files, 40 tracks, 1571 and

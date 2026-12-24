@@ -50,6 +50,7 @@ dependencies = [
  "format198x-commodore-c64-koala",
  "format198x-commodore-c64-tap",
  "format198x-commodore-cassette",
+ "format198x-commodore-vic-20-crt",
  "format198x-nintendo-nes-tiles",
  "format198x-sega-master-system-tiles",
  "format198x-sinclair-zx-spectrum-bas",
@@ -285,9 +286,15 @@ checksum = "374b1b2ffa0db7c2e5d770ed83326d894441a87c3cc45138eb82884f726b8a7c"
 
 [[package]]
 name = "format198x-commodore-cassette"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1931573f6fe0be7cbff17d2e82c20fda3e9f7b38a94f8e0517bf68a6cc3110b3"
+checksum = "b15f543d099240de83ece41dfec292a6923f349dbaf7b20d339a8f5bfb3ccf3e"
+
+[[package]]
+name = "format198x-commodore-vic-20-crt"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51ea7c366fe70640488bdb732efd226c648e4d2bd8931b30d88b5155fc7130a2"
 
 [[package]]
 name = "format198x-deflate"

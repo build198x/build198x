@@ -2,7 +2,7 @@
 
 **Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60), the
 Amstrad CPC (2026-12-23, build198x/build198x#189), the BBC Micro
-(2026-12-23, build198x/build198x#195) and the C64 (2026-12-24). Placement settled in
+(2026-12-23, build198x/build198x#195), the C64 and the VIC-20 (2026-12-24). Placement settled in
 Build198x by the umbrella record
 the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
@@ -169,6 +169,42 @@ be tested on a real C64 and Datasette.
 **Pulses have PAL timing.** The KERNAL measures the speed from each leader, so
 NTSC machines should read them too, but that hasn't been tried.
 
+## The VIC-20 (2026-12-24)
+
+It was chosen as the next machine to complete, because *Oh, Do Have It* had only
+a bare ROM image. This record also covers its [disk](demand-gate-d64.md),
+[cartridge](demand-gate-crt.md) and [BASIC listings](demand-gate-basic.md).
+
+The VIC-20's KERNAL records the C64's format at another speed, and reads the same
+disks, so the C64's code makes both. Three things differ:
+
+- **The player's RAM has to be known.** BASIC programs start at $1001 with none
+  added, $0401 with 3K and $1201 with 8K or more. `--ram` says which, and none is
+  the default. A program made for one won't start with another, so a program whose
+  own BASIC line is for other RAM is refused.
+- **There is no loading screen.** The VIC-20 draws pictures by redefining its
+  characters, and there is no common file for one.
+- **A cartridge is 8K at $A000**, written as a `.crt` or as the bare ROM. MAME
+  loads the bare ROM, and an EPROM needs it.
+
+What has been run:
+
+- **Tape, in MAME:** programs filling the memory loaded with every byte correct
+  with no RAM added, on European and American machines, and with 8K and 16K. With
+  3K, the only wrong bytes were at $0800 to $0BFF, where MAME 0.289's 3K cartridge
+  shows the same memory as at $0C00.
+- **Disk, in MAME:** the same with no RAM added and with 8K. With 3K or 16K
+  fitted, MAME's VIC-20 couldn't load any disk, including one that loads without
+  them, so those disks haven't been run.
+- **Cartridge:** every byte correct in Emu198x and MAME. *Oh, Do Have It* starts
+  in Emu198x.
+- **24K:** only a BASIC program, given to Emu198x as a `.prg`.
+
+None has been run on a real VIC-20. Emu198x has no VIC-20 tape or disk drive.
+
+Out until a game needs them: 16K and bank-switched cartridges, and programs that
+use the 3K and 8K areas together.
+
 ## Scope fence
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
@@ -176,7 +212,7 @@ the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
 and 16K models, and the 128K's extra banks. In, for the CPC: one machine-code file at 1000 or 2000 baud,
 with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
-screen and its generated loader. In, for the C64: one program at the KERNAL's
+screen and its generated loader. In, for the C64 and VIC-20: one program at the KERNAL's
 own speed, with a generated loader if it needs one. Out until their own gates fire: Spectrum TZX,
 turbo loaders, multiload, copy protection, authored loaders for the CPC
 and the BBC Micro, C64 fast loaders and loading screens, 300 baud, locked files,
@@ -196,4 +232,4 @@ Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
 the TAP codec
 ([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)),
-and the CPC's, BBC Micro's and C64's cassette files, named above.
+and the CPC's, BBC Micro's and Commodores' cassette files, named above.

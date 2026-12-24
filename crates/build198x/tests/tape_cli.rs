@@ -129,9 +129,9 @@ fn usage_errors_exit_2_and_write_nothing() {
     assert_eq!(no_machine.status.code(), Some(2));
     assert!(stderr(&no_machine).contains("--machine"));
 
-    let vic = f.run(&[
+    let msx = f.run(&[
         "--machine",
-        "commodore-vic-20",
+        "microsoft-msx1",
         "--code",
         "code.bin",
         "--load-address",
@@ -139,8 +139,8 @@ fn usage_errors_exit_2_and_write_nothing() {
         "-o",
         "out.tap",
     ]);
-    assert_eq!(vic.status.code(), Some(2));
-    assert!(stderr(&vic).contains("no tape master for `commodore-vic-20`"));
+    assert_eq!(msx.status.code(), Some(2));
+    assert!(stderr(&msx).contains("no tape master for `microsoft-msx1`"));
 
     std::fs::write(f.0.join("loader.bas"), "  10 STOP\n").expect("loader");
     for extra in [
@@ -626,4 +626,41 @@ fn a_128k_tape_fills_the_banks_it_is_given() {
         let refused = f.master(&[&["--force"], extra.as_slice()].concat());
         assert_eq!(refused.status.code(), Some(2), "{extra:?}");
     }
+}
+
+#[test]
+fn a_vic_20_tape_is_made_for_the_ram_it_is_told() {
+    let f = Fixture::new("vic-20");
+    std::fs::write(f.0.join("game.prg"), [0x00, 0x1a, 0x60]).expect("write PRG");
+    std::fs::write(f.0.join("out.tap"), "keep").expect("write sentinel");
+    let run = |args: &[&str]| {
+        let base = ["--machine", "commodore-vic-20", "--code", "game.prg"];
+        f.run(&[&base[..], &["-o", "out.tap", "--force"], args].concat())
+    };
+    for (args, says) in [
+        (&["--ram", "64k"][..], "none, 3k, 8k, 16k or 24k"),
+        (&["--screen", "a.koa"], "no loading screen"),
+        (&["--speed", "2000"], "not for the VIC-20"),
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert!(stderr(&out).contains(says), "{args:?}: {}", stderr(&out));
+        assert_eq!(f.read("out.tap"), b"keep", "{args:?}");
+    }
+    for (ram, start) in [("none", 4097), ("3k", 1025), ("24k", 4609)] {
+        let out = run(&["--ram", ram, "--format", "json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let report = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            report.contains("\"machine\":\"commodore-vic-20\""),
+            "{report}"
+        );
+        let loader = format!("{{\"name\":\"OUT\",\"load_address\":{start},");
+        assert!(report.contains(&loader), "{report}");
+        // Byte 13 of the header names the machine: 1 is the VIC-20.
+        assert_eq!(f.read("out.tap")[13], 1);
+    }
+    let c64 = c64(&f, &["--code", "game.prg", "--ram", "8k", "--force"]);
+    assert_eq!(c64.status.code(), Some(2));
+    assert!(stderr(&c64).contains("--ram is for the VIC-20"));
 }

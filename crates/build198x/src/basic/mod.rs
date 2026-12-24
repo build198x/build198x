@@ -4,6 +4,7 @@
 //! - **ZX Spectrum:** a ROM header and data block pair (TAP), auto-running
 //!   from the program's first line unless asked not to.
 //! - **Commodore 64:** a PRG at `$0801`, which the tokeniser already emits.
+//! - **VIC-20:** the same, where its BASIC starts with the RAM fitted.
 //! - **BBC Micro:** a UEF tape holding the file BASIC's own SAVE would write.
 //! - **Amstrad CPC:** a CDT tape holding the file `SAVE"name"` would write, or
 //!   the plain-text one `SAVE"name",A` would ([`build_ascii`]).
@@ -15,7 +16,8 @@
 pub mod lint;
 
 use crate::c64::Program;
-use crate::tape::{amstrad_cpc, commodore_c64};
+use crate::tape::{amstrad_cpc, commodore_c64, commodore_vic_20};
+use crate::vic20::{self, Memory};
 use format198x_acorn_uef::{Uef, cassette::CassetteFile};
 pub use format198x_amstrad_cpc_bas::Basic as CpcBasic;
 use format198x_amstrad_cpc_cassette as cpc_tape;
@@ -48,6 +50,9 @@ pub enum Machine {
     SinclairZxSpectrum,
     /// Commodore BASIC V2, written as a `.prg`.
     CommodoreC64,
+    /// Commodore BASIC V2 on a VIC-20 with this much RAM added, written as a
+    /// `.prg`.
+    CommodoreVic20(Memory),
     /// BBC BASIC II on a Model B, written as a `.uef` tape.
     AcornBbcMicro,
     /// Locomotive BASIC, written as a `.cdt` tape. BASIC 1.0 is the CPC464's,
@@ -64,6 +69,7 @@ impl Machine {
         match id {
             "sinclair-zx-spectrum" => Some(Self::SinclairZxSpectrum),
             "commodore-c64" => Some(Self::CommodoreC64),
+            "commodore-vic-20" => Some(Self::CommodoreVic20(Memory::Unexpanded)),
             "acorn-bbc-micro" => Some(Self::AcornBbcMicro),
             "amstrad-cpc" => Some(Self::AmstradCpc(CpcBasic::V1_0)),
             _ => None,
@@ -81,12 +87,23 @@ impl Machine {
         }
     }
 
+    /// This machine with the RAM a name such as `8k` means, or `None` when it
+    /// has no such choice. Only the VIC-20 has one.
+    #[must_use]
+    pub fn with_ram(self, ram: &str) -> Option<Self> {
+        match self {
+            Self::CommodoreVic20(_) => Memory::from_name(ram).map(Self::CommodoreVic20),
+            _ => None,
+        }
+    }
+
     /// The machine's mediaspec198x id.
     #[must_use]
     pub fn id(self) -> &'static str {
         match self {
             Self::SinclairZxSpectrum => "sinclair-zx-spectrum",
             Self::CommodoreC64 => "commodore-c64",
+            Self::CommodoreVic20(_) => "commodore-vic-20",
             Self::AcornBbcMicro => "acorn-bbc-micro",
             Self::AmstradCpc(_) => "amstrad-cpc",
         }
@@ -97,7 +114,7 @@ impl Machine {
     pub fn extension(self) -> &'static str {
         match self {
             Self::SinclairZxSpectrum => "tap",
-            Self::CommodoreC64 => "prg",
+            Self::CommodoreC64 | Self::CommodoreVic20(_) => "prg",
             Self::AcornBbcMicro => "uef",
             Self::AmstradCpc(_) => "cdt",
         }
@@ -264,6 +281,16 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
                 autorun: None,
             })
         }
+        Machine::CommodoreVic20(memory) => {
+            let file = vic20::listing(source, memory)?;
+            Ok(Built {
+                bytes: [&file.load_address.to_le_bytes()[..], &file.data].concat(),
+                lines,
+                program_length: file.data.len(),
+                program: file.data,
+                autorun: None,
+            })
+        }
         Machine::AcornBbcMicro => {
             let program = format198x_acorn_bbc_micro_bas::tokenise(source)?;
             let program_length = program.bytes.len();
@@ -396,6 +423,20 @@ pub fn build_c64_tape(source: &str, name: &str) -> Result<Built, Error> {
     let prg = build(Machine::CommodoreC64, source, name, false)?;
     let name = commodore_c64::tape_name(name);
     let tape = commodore_c64::build(&Program::Basic(source), &name)?;
+    Ok(Built {
+        bytes: tape.bytes,
+        ..prg
+    })
+}
+
+/// Build a VIC-20 listing as a tape, as [`build_c64_tape`] does.
+///
+/// # Errors
+/// As [`build`].
+pub fn build_vic_20_tape(source: &str, memory: Memory, name: &str) -> Result<Built, Error> {
+    let prg = build(Machine::CommodoreVic20(memory), source, name, false)?;
+    let name = commodore_c64::tape_name(name);
+    let tape = commodore_vic_20::build(&Program::Basic(source), memory, &name)?;
     Ok(Built {
         bytes: tape.bytes,
         ..prg
