@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Builds the real-hardware test pack: tapes, disks and cartridges that check themselves.
+
+    python3 hardware-tests/build.py [--damage] [output folder]
+
+The output folder defaults to target/hardware-test-pack.
+
+Needs `asm198x` and `build198x`; set ASM198X or BUILD198X to use another copy.
+--damage changes one byte in each program, so that every test should say FAIL.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ASM = os.environ.get("ASM198X", "asm198x")
+BUILD = os.environ.get("BUILD198X", "build198x")
+CODE = 512  # room for the checking code; the pattern follows it
+
+DAMAGE = "--damage" in sys.argv
+OUT = Path(next((a for a in sys.argv[1:] if not a.startswith("-")), HERE.parent / "target" / "hardware-test-pack"))
+
+
+def pattern(start, length, bank=0):
+    """The bytes check-z80.asm and check-6502.asm expect at these addresses."""
+    return bytes(
+        ((a & 255 ^ a >> 8) + (a >> 8) + bank * 32) & 255 for a in range(start, start + length)
+    )
+
+
+def run(*command):
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
+
+
+def assemble(work, dialect, load, source):
+    asm, code = work / "test.asm", work / "test.bin"
+    asm.write_text(source)
+    run(ASM, "--dialect", dialect, asm, "-o", code)
+    code = code.read_bytes()
+    if len(code) > CODE:
+        sys.exit(f"the checking code is {len(code)} bytes, over the {CODE} allowed")
+    return code.ljust(CODE, b"\0")
+
+
+def z80(work, machine, title, load, length, banks=()):
+    """A program of `length` bytes at `load`. `banks` are (bank, address, length)."""
+    areas = [(0, load + CODE, length - CODE), *banks]
+    if banks:
+        areas[0] = (2, *areas[0][1:])  # $8000-$bfff is always bank 2
+    rows = "".join(f"        db {b}\n        dw {a},{n}\n" for b, a, n in areas)
+    source = (
+        f"        org {load}\n{(HERE / machine).read_text()}{(HERE / 'check-z80.asm').read_text()}"
+        f"title:  db '{title}',13,13,0\nareais: db '{'BANK' if banks else 'PART'} ',0\nareas:\n{rows}        db $ff\n"
+    )
+    code = assemble(work, "pasmonext", load, source)
+    return code + damage(pattern(*areas[0][1:], areas[0][0]))
+
+
+def mos6502(work, machine, title, load, length, extra=""):
+    body = (HERE / "check-6502.asm").read_text()
+    source = (
+        f"        * = {load}\nFROM = {load + CODE}\nTO = {load + length}\n{extra}"
+        f"{(HERE / machine).read_text()}{body}"
+    ).replace("passed  !text", f'words   !text "{title}", 0\npassed  !text')
+    code = assemble(work, "acme", load, source)
+    return code + damage(pattern(load + CODE, length - CODE))
+
+
+def damage(data):
+    if DAMAGE:
+        data = bytearray(data)
+        data[len(data) // 2] ^= 1
+    return bytes(data)
+
+
+# The loading pictures are plain vertical bars, which show up a byte that is out
+# of place or a colour that is wrong.
+def spectrum_bars():
+    return bytes(6144) + bytes((x // 4) << 3 for _ in range(24) for x in range(32))
+
+
+def cpc_bars():  # MODE 1: four colours of 20 bytes each
+    return bytes([0x00, 0xF0, 0x0F, 0xFF][o % 80 // 20] if o < 2000 else 0 for o in range(2048)) * 8
+
+
+def bbc_mode5_bars():  # four colours of 10 characters each
+    return bytes([0x00, 0x0F, 0xF0, 0xFF][o % 320 // 80] for o in range(10240))
+
+
+def bbc_mode7_bars():  # each row is one teletext colour
+    return b"".join(bytes([145 + y % 7]) + b"\xff" * 39 for y in range(25)).ljust(1024, b"\0")
+
+
+def koala_bars():  # sixteen colours, 2.5 characters each
+    cells = bytes((x * 2 // 5) << 4 for _ in range(25) for x in range(40))
+    return b"\x00\x60" + b"\x55" * 8000 + cells + bytes(1000) + b"\x00"
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+
+        def save(name, data):
+            (work / name).write_bytes(data)
+            return work / name
+
+        def master(command, name, code, load, *options):
+            code = save("code.bin", code)
+            run(BUILD, *command, "--code", code, "--load-address", load, *options,
+                "--force", "-o", OUT / name)
+            print(OUT / name)
+
+        # ZX Spectrum
+        tape = ("tape", "--machine", "sinclair-zx-spectrum")
+        bars = save("bars.scr", spectrum_bars())
+        master(tape, "spectrum-48k.tap", z80(work, "spectrum.asm", "SPECTRUM TAPE", 32768, 8192),
+               32768, "--screen", bars, "--name", "TEST")
+        # Bank 7's part covers $e600, which the +2A's and +3's ROM changes.
+        banks = [(b, 0xC000, 1024) for b in (0, 1, 3, 4, 6)] + [(7, 0xE400, 1024)]
+        parts = [
+            o for b, a, n in banks
+            for o in ("--bank", f"{b}={save(f'b{b}.bin', pattern(a, n, b))}@{a}")
+        ]
+        master(tape, "spectrum-128k.tap",
+               z80(work, "spectrum.asm", "SPECTRUM 128K TAPE", 32768, 2048, banks),
+               32768, "--model", "128k", "--screen", bars, "--name", "TEST", *parts)
+        master(("plus3",), "spectrum-plus3.dsk",
+               z80(work, "spectrum.asm", "SPECTRUM +3 DISK", 32768, 32768 - 256),
+               32768, "--screen", bars, "--name", "TEST")
+        banks = [(b, 0xC000, 16384) for b in (0, 1, 3, 4, 6, 7)]
+        parts = [
+            o for b, a, n in banks
+            for o in ("--bank", f"{b}={save(f'b{b}.bin', pattern(a, n, b))}")
+        ]
+        master(("plus3",), "spectrum-plus3-all-banks.dsk",
+               z80(work, "spectrum.asm", "SPECTRUM +3 DISK, EVERY BANK", 32768, 16384, banks),
+               32768, "--screen", bars, "--name", "TEST", *parts)
+
+        # Amstrad CPC
+        screen = ("--screen", save("cpc.scr", cpc_bars()), "--screen-mode", 1,
+                  "--palette", "0,6,18,26", "--border", 0)
+        master(("tape", "--machine", "amstrad-cpc"), "cpc.cdt",
+               z80(work, "cpc.asm", "CPC TAPE", 0x4000, 4096), 0x4000, "--name", "TEST", *screen)
+        master(("amsdos",), "cpc.dsk",
+               z80(work, "cpc.asm", "CPC DISC", 0x4000, 0xA700 - 0x4000), 0x4000, *screen)
+
+        # Commodore 64
+        basic, ram = "RAMMAP = $37\n", "RAMMAP = $36\n"
+        master(("tape", "--machine", "commodore-c64"), "c64.tap",
+               mos6502(work, "c64.asm", "C64 TAPE", 0x1000, 2560, basic), 0x1000, "--name", "TEST")
+        # Runs into $a000-$bfff, the RAM under BASIC.
+        master(("d64",), "c64.d64", mos6502(work, "c64.asm", "C64 DISK", 0x8000, 0x4000, ram),
+               0x8000, "--name", "TEST", "--screen", save("bars.koa", koala_bars()))
+        for size, end in ("8k", 0xA000), ("16k", 0xC000):
+            master(("crt",), f"c64-{size}.crt",
+                   mos6502(work, "c64.asm", f"C64 {size.upper()} CARTRIDGE", 0x8020,
+                           end - 0x8020, basic), 0x8020)
+
+        # BBC Micro
+        master(("tape", "--machine", "acorn-bbc-micro"), "bbc.uef",
+               mos6502(work, "bbc.asm", "BBC MICRO TAPE", 0x1900, 4096), 0x1900, "--name", "TEST",
+               "--screen", save("mode7.bin", bbc_mode7_bars()), "--screen-mode", 7)
+        master(("dfs",), "bbc.ssd",
+               mos6502(work, "bbc.asm", "BBC MICRO DISC", 0x1900, 0x5800 - 0x1900), 0x1900,
+               "--name", "TEST",
+               "--screen", save("mode5.bin", bbc_mode5_bars()), "--screen-mode", 5)
+
+
+main()
