@@ -1,8 +1,8 @@
 # Decision: the tape master — `build198x tape` masters composed cassettes, starting with the Spectrum
 
 **Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60), the
-Amstrad CPC (2026-12-23, build198x/build198x#189) and the BBC Micro
-(2026-12-23, build198x/build198x#195). Placement settled in
+Amstrad CPC (2026-12-23, build198x/build198x#189), the BBC Micro
+(2026-12-23, build198x/build198x#195) and the C64 (2026-12-24). Placement settled in
 Build198x by the umbrella record
 the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
@@ -128,6 +128,32 @@ program may load over the loader, because `*RUN` never goes back to it, but it
 must fit below the screen. The tool takes screen memory as it is. It doesn't
 convert pictures.
 
+## The C64 (2026-12-24)
+
+The owner asked for this to complete the C64's media, after its disk
+([`demand-gate-d64.md`](demand-gate-d64.md)). No game was waiting for it.
+
+`--machine commodore-c64` writes a `.tap` that SHIFT and RUN/STOP load and
+start. A program `RUN` can start is the only file. Any other follows the same
+machine-code loader the disk uses.
+
+**The format is the KERNAL's own**, and its layout belongs to
+[`format198x-commodore-cassette`](https://crates.io/crates/format198x-commodore-cassette).
+The `.tap` container is `format198x-commodore-c64-tap`'s.
+
+**Nothing loads beneath the BASIC ROM.** The KERNAL reads a program back to
+check it, and at $A000 to $BFFF it would read the ROM and report an error. A
+disk has no such limit. Programs filling $0801 to $9FFF and $C000 to $CFFF
+loaded with every byte correct through the C64 ROM in Emu198x and MAME.
+
+**There is no loading screen.** The KERNAL blanks the picture while it reads a
+tape, so one would show only between files. Showing it would take a tape loader
+of our own, which could also be faster. That is a later decision, and it should
+be tested on a real C64 and Datasette.
+
+**Pulses have PAL timing.** The KERNAL measures the speed from each leader, so
+NTSC machines should read them too, but that hasn't been tried.
+
 ## Scope fence
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
@@ -135,9 +161,10 @@ the generated stock-ROM loader, authored loaders, SCREEN$ + CODE payloads, 48K
 and 16K models. In, for the CPC: one machine-code file at 1000 or 2000 baud,
 with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
-screen and its generated loader. Out until their own gates fire: Spectrum TZX,
+screen and its generated loader. In, for the C64: one program at the KERNAL's
+own speed, with a generated loader if it needs one. Out until their own gates fire: Spectrum TZX,
 turbo loaders, multiload, copy protection, 128K, authored loaders for the CPC
-and the BBC Micro, 300 baud, locked files,
+and the BBC Micro, C64 fast loaders and loading screens, 300 baud, locked files,
 and other machines' tape formats.
 
 ## Settled ownership
@@ -154,4 +181,4 @@ Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
 the TAP codec
 ([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)),
-and the CPC's and BBC Micro's cassette files, named above.
+and the CPC's, BBC Micro's and C64's cassette files, named above.

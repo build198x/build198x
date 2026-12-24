@@ -42,7 +42,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`d64`** — masters a C64 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks).
 
-**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801`, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
+**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
 **`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the 16K or 48K model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
@@ -62,6 +62,15 @@ build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 \
 ```
 
 The picture is 16,384 bytes of the CPC's own screen memory, for mode 0, 1 or 2. `--palette` gives a colour from 0 to 26 for each of the mode's inks, numbered as in BASIC, and `--border` sets the border's. The picture takes no memory from the program, and stays up until it starts. The firmware then clears the screen and resets the mode and colours. At 1000 baud the picture adds about three and a half minutes of tape, and at 2000 just under two.
+
+On the C64 (`--machine commodore-c64`) it writes a `.tap`, in the format the C64's own ROM saves. Hold SHIFT and press RUN/STOP to load and start it:
+
+```sh
+build198x tape --machine commodore-c64 --code game.prg -o game.tap
+build198x tape --machine commodore-c64 --code game.bin --load-address 49152 -o game.tap
+```
+
+A `.prg` holds its own load address, and any other file needs `--load-address`. The program must lie within 2049–40959 (`$0801`–`$9FFF`) or 49152–53247 (`$C000`–`$CFFF`). It can't load at 40960–49151, because the C64 checks a tape by reading the program back, and reads its BASIC ROM there. If the program loads at 2049 and starts with its own BASIC line, that starts it. Any other program gets a small loader, as on a [C64 disk](#c64-disks). There is no loading screen, because the C64 blanks the picture while it reads a tape. A tape loads slowly: 8 KB takes about three minutes. For a BASIC listing, use [`build198x basic`](#basic-listings).
 
 On the BBC Micro (`--machine acorn-bbc-micro`) it writes a `.uef` of one machine-code file, as the machine's own `*SAVE` records it. `*RUN GAME` loads and starts it, and so does `*RUN ""`:
 
@@ -226,6 +235,7 @@ with `bg0` and `sp0`.
 ```sh
 build198x basic hello.bas --machine sinclair-zx-spectrum -o hello.tap
 build198x basic hello.bas --machine commodore-c64 -o hello.prg
+build198x basic hello.bas --machine commodore-c64 -o hello.tap
 build198x basic hello.bas --machine acorn-bbc-micro -o hello.uef
 build198x basic hello.bas --machine amstrad-cpc -o hello.cdt
 build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
@@ -235,7 +245,7 @@ build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 `acorn-bbc-micro` or `amstrad-cpc`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
-Spectrum, a `.prg` at `$0801` for the C64, a `.uef` tape for the BBC Micro
+Spectrum, a `.prg` at `$0801` or a `.tap` tape for the C64, a `.uef` tape for the BBC Micro
 (BASIC II on a Model B), a `.cdt` tape for the Amstrad CPC. An existing output is replaced
 only with `--force`; a Makefile rule can start with `rm -f $@` instead.
 
@@ -243,6 +253,11 @@ A BBC Micro tape holds the same file BASIC's own `SAVE` would write. It can't
 start itself: load and run it with `CHAIN ""`. `--name` sets the name on a
 Spectrum or BBC Micro tape. The BBC Micro can't find a name with a space in
 it, so spaces become `_`.
+
+For the C64, the output's extension picks a `.prg` or a tape. The tape holds the
+file `SAVE"NAME"` would write, and SHIFT with RUN/STOP loads and runs it. Its
+name is made of capitals, digits, spaces, full stops and hyphens, and any other
+character becomes a hyphen.
 
 An Amstrad CPC tape holds the file `SAVE"name"` would write. Type `RUN"` and
 press a key to load and run it. `--ascii` writes the plain text

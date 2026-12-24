@@ -111,6 +111,25 @@ fn c64_listing_builds_a_prg_at_0801() {
 }
 
 #[test]
+fn c64_listing_builds_a_tape_when_the_output_is_one() {
+    let dir = TempDir::new("c64-tape");
+    std::fs::write(dir.path().join("a.bas"), "10 PRINT CHR$(147)\n").expect("write listing");
+    let build = |name: &str| {
+        let args = ["basic", "a.bas", "--machine", "commodore-c64"];
+        let more = ["-o", "my_game.tap", "--force"];
+        run_in(dir.path(), &[&args[..], &more, &["--name", name]].concat())
+    };
+    let (code, out, err) = build("my_game");
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("commodore-c64 BASIC, 1 lines"), "{out}");
+    let tape = std::fs::read(dir.path().join("my_game.tap")).expect("read tape");
+    assert!(tape.starts_with(b"C64-TAPE-RAW\x01"));
+    assert_eq!(build("MY-GAME").0, 0);
+    let named = std::fs::read(dir.path().join("my_game.tap")).expect("read tape");
+    assert!(named == tape, "the name is made one the C64 can show");
+}
+
+#[test]
 fn bbc_micro_listing_builds_a_uef_tape() {
     let dir = TempDir::new("bbc");
     std::fs::write(dir.path().join("a.bas"), "   10 PRINT \"HELLO\"\n").expect("write listing");
@@ -208,11 +227,11 @@ fn wrong_extension_and_bad_lines_fail_and_write_nothing() {
             "--machine",
             "commodore-c64",
             "-o",
-            "a.tap",
+            "a.d64",
         ],
     );
     assert_ne!(code, 0);
-    assert!(err.contains(".prg"), "{err}");
+    assert!(err.contains("a .prg or .tap file"), "{err}");
     let (code, _, err) = run_in(
         dir.path(),
         &[

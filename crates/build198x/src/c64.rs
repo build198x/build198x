@@ -1,4 +1,4 @@
-//! What a C64 program needs in front of it to start from disk.
+//! What a C64 program needs in front of it to start from disk or tape.
 //!
 //! The first file is always a BASIC program at `$0801`, so `RUN` starts it. A
 //! program that already is one goes on by itself. Anything else gets a small
@@ -156,14 +156,10 @@ fn check_code(
     let top = if screen { RAM_END_WITH_SCREEN } else { RAM_END };
     if load < u32::from(BASIC_START) || end > top {
         return Err(Error::build(format!(
-            "{} bytes of CODE at {load} end at {}; a C64 program loaded {} must lie within {BASIC_START}–{}",
+            "{} bytes of CODE at {load} end at {}; a C64 program{} must lie within {BASIC_START}–{}",
             code.len(),
             end - 1,
-            if screen {
-                "with a loading screen"
-            } else {
-                "from disk"
-            },
+            if screen { " with a loading screen" } else { "" },
             top - 1
         )));
     }
@@ -318,7 +314,7 @@ fn resident(start: Start, screen: bool) -> Vec<u8> {
         a.immediate(0xa2, name.to_le_bytes()[0]);
         a.immediate(0xa0, name.to_le_bytes()[1]);
         a.absolute(0x20, 0xffbd);
-        // SETLFS, on the drive this was loaded from, at the file's own address
+        // SETLFS, on the device this was loaded from, at the file's own address
         a.immediate(0xa9, 1);
         a.immediate(0xa6, 0xba);
         a.immediate(0xa0, 1);

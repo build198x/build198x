@@ -129,9 +129,9 @@ fn usage_errors_exit_2_and_write_nothing() {
     assert_eq!(no_machine.status.code(), Some(2));
     assert!(stderr(&no_machine).contains("--machine"));
 
-    let c64 = f.run(&[
+    let vic = f.run(&[
         "--machine",
-        "commodore-c64",
+        "commodore-vic-20",
         "--code",
         "code.bin",
         "--load-address",
@@ -139,8 +139,8 @@ fn usage_errors_exit_2_and_write_nothing() {
         "-o",
         "out.tap",
     ]);
-    assert_eq!(c64.status.code(), Some(2));
-    assert!(stderr(&c64).contains("no tape master for `commodore-c64`"));
+    assert_eq!(vic.status.code(), Some(2));
+    assert!(stderr(&vic).contains("no tape master for `commodore-vic-20`"));
 
     std::fs::write(f.0.join("loader.bas"), "  10 STOP\n").expect("loader");
     for extra in [
@@ -502,4 +502,92 @@ fn bbc_refusals_leave_an_existing_tape_alone() {
         assert_eq!(out.status.code(), Some(status), "{code} at {load}");
     }
     assert_eq!(f.read("out.uef"), original);
+}
+
+fn c64(f: &Fixture, extra: &[&str]) -> Output {
+    f.run(&[&["--machine", "commodore-c64", "-o", "out.tap"], extra].concat())
+}
+
+#[test]
+fn a_c64_tape_takes_a_prg_or_a_raw_file() {
+    let f = Fixture::new("c64");
+    std::fs::write(f.0.join("game.prg"), [0x00, 0xc0, 0x60]).expect("write PRG");
+    std::fs::write(f.0.join("game.bin"), [0x60]).expect("write CODE");
+    let out = c64(&f, &["--code", "game.prg"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        text.contains("start it with SHIFT and RUN/STOP; \"OUT\" "),
+        "{text}"
+    );
+    assert!(text.contains("\"CODE\" 1 bytes at 49152"), "{text}");
+    let tape = f.read("out.tap");
+    assert!(tape.starts_with(b"C64-TAPE-RAW\x01\0\0\0"));
+    let raw = ["--code", "game.bin", "--load-address", "49152", "--force"];
+    let out = c64(&f, &[&raw[..], &["--format", "json"]].concat());
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    for field in [
+        "\"machine\":\"commodore-c64\"",
+        "\"format\":\"commodore-c64-tap\"",
+        "{\"name\":\"CODE\",\"load_address\":49152,\"length\":1}",
+    ] {
+        assert!(report.contains(field), "{field} missing from {report}");
+    }
+    assert!(f.read("out.tap") == tape, "the same program, the same tape");
+}
+
+#[test]
+fn a_refused_c64_tape_leaves_the_old_one_alone() {
+    let f = Fixture::new("c64-refused");
+    std::fs::write(f.0.join("game.prg"), [0x00, 0xc0, 0x60]).expect("write PRG");
+    std::fs::write(f.0.join("game.bin"), [0x60]).expect("write CODE");
+    std::fs::write(f.0.join("out.tap"), "keep").expect("write sentinel");
+    let prg = ["--code", "game.prg"];
+    assert_eq!(c64(&f, &prg).status.code(), Some(5), "needs --force");
+    for (args, status, says) in [
+        (
+            &["--code", "game.prg", "--screen", "a.koa"][..],
+            2,
+            "blanks the picture",
+        ),
+        (
+            &["--code", "game.prg", "--basic", "a.bas"],
+            2,
+            "build198x basic",
+        ),
+        (
+            &["--code", "game.prg", "--speed", "2000"],
+            2,
+            "not for the C64",
+        ),
+        (
+            &["--code", "game.prg", "--load-address", "49152"],
+            2,
+            "its own load address",
+        ),
+        (
+            &["--code", "game.prg", "--name", "game"],
+            2,
+            "capital letters",
+        ),
+        (&["--code", "game.bin"], 2, "needs --load-address"),
+        (
+            &["--code", "game.bin", "--load-address", "40960"],
+            4,
+            "BASIC ROM",
+        ),
+        (&["--code", "absent.prg"], 3, "cannot read"),
+        (&[], 2, "are required"),
+    ] {
+        let out = c64(&f, &[args, &["--force"]].concat());
+        assert_eq!(
+            out.status.code(),
+            Some(status),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+        assert!(stderr(&out).contains(says), "{args:?}: {}", stderr(&out));
+        assert_eq!(f.read("out.tap"), b"keep", "{args:?}");
+    }
 }
