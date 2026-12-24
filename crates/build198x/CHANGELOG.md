@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/build198x/build198x/compare/build198x-v0.12.2...build198x-v0.13.0) - 2026-12-24
+
+### Added
+
+- put VIC-20 programs on tape, disk and cartridge
+
 ## [0.12.2](https://github.com/build198x/build198x/compare/build198x-v0.12.1...build198x-v0.12.2) - 2026-12-24
 
 ### Added
