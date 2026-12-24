@@ -156,3 +156,38 @@ fn refusals_leave_an_existing_disk_alone() {
         assert_eq!(f.read("out.d64"), b"keep", "{args:?}");
     }
 }
+
+#[test]
+fn a_vic_20_disk_is_made_for_the_ram_it_is_told() {
+    let f = Fixture::new("vic-20");
+    let vic = ["--machine", "commodore-vic-20", "--force"];
+    for (ram, start) in [("none", 0x1001_u16), ("3k", 0x0401), ("8k", 0x1201)] {
+        let out = f.run(&[&BASIC[..], &vic, &["--ram", ram, "--format", "json"]].concat());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let report = text(&out.stdout);
+        assert!(
+            report.contains("\"machine\":\"commodore-vic-20\""),
+            "{report}"
+        );
+        let [low, high] = start.to_le_bytes();
+        let stored = [low, high, low + 11, high, 10, 0, 0x99];
+        let disk = f.read("out.d64");
+        assert!(disk.windows(7).any(|w| w == stored), "{ram}");
+    }
+    let disk = f.read("out.d64");
+    for args in [
+        &["--screen", "screen.koa"][..],
+        &["--ram", "4k"],
+        &["--machine", "commodore-c64", "--ram", "8k"],
+        &["--machine", "commodore-pet"],
+    ] {
+        let base = if args[0] == "--machine" {
+            &vic[2..]
+        } else {
+            &vic[..]
+        };
+        let out = f.run(&[&BASIC[..], base, args].concat());
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(f.read("out.d64") == disk, "{args:?}");
+    }
+}

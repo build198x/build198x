@@ -24,6 +24,26 @@ pub const BASIC_END: u32 = 0xa000;
 /// The name the loader looks for.
 pub const CODE_NAME: &str = "CODE";
 
+/// Where a machine's BASIC keeps a program, and the ROM routines that start one.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    pub(crate) basic_start: u16,
+    /// Rebuild the links between lines.
+    pub(crate) relink: u16,
+    /// Clear the variables and point at the first line.
+    pub(crate) clear: u16,
+    /// Run from there.
+    pub(crate) run: u16,
+}
+
+const LAYOUT: Layout = Layout {
+    basic_start: BASIC_START,
+    relink: 0xa533,
+    clear: 0xa659,
+    run: 0xa7ae,
+};
+
+/// Free on the VIC-20 too.
 const RESIDENT: u16 = 0x02a7;
 const RESIDENT_END: u16 = 0x0300;
 const PICTURE: u16 = 0xe000;
@@ -124,21 +144,21 @@ pub fn files(program: &Program<'_>, screen: Option<&Screen<'_>>) -> Result<Files
     Ok(Files {
         first: File {
             load_address: BASIC_START,
-            data: loader(start, picture.as_ref()),
+            data: loader(LAYOUT, start, picture.as_ref()),
         },
         code: Some(file),
     })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Start {
+pub(crate) enum Start {
     /// `RUN` the BASIC program that was loaded.
     Run,
     /// Jump to an address.
     Jump(u16),
 }
 
-fn length(data: &[u8]) -> u32 {
+pub(crate) fn length(data: &[u8]) -> u32 {
     u32::try_from(data.len()).unwrap_or(u32::MAX)
 }
 
@@ -172,7 +192,7 @@ fn check_code(
         }
         Some(entry) => jump(entry),
         None if load_address != BASIC_START => jump(load_address),
-        None if starts_with_a_basic_line(code) => Ok(Start::Run),
+        None if starts_with_a_basic_line(code, BASIC_START) => Ok(Start::Run),
         None => Err(Error::argument(
             "the CODE loads at 2049 but doesn't start with a BASIC line, so RUN can't start it; give its --entry",
         )),
@@ -189,9 +209,9 @@ fn jump(entry: u16) -> Result<Start, Error> {
     Ok(Start::Jump(entry))
 }
 
-/// Whether `data`, loaded at `$0801`, starts with a line `RUN` can follow: a
-/// link to the byte after the line's zero.
-fn starts_with_a_basic_line(data: &[u8]) -> bool {
+/// Whether `data`, loaded at `basic_start`, starts with a line `RUN` can
+/// follow: a link to the byte after the line's zero.
+pub(crate) fn starts_with_a_basic_line(data: &[u8], basic_start: u16) -> bool {
     let [low, high, _, _, text @ ..] = data else {
         return false;
     };
@@ -199,11 +219,11 @@ fn starts_with_a_basic_line(data: &[u8]) -> bool {
     text.iter()
         .take(256)
         .position(|b| *b == 0)
-        .is_some_and(|end| usize::from(link) == usize::from(BASIC_START) + 4 + end + 1)
+        .is_some_and(|end| usize::from(link) == usize::from(basic_start) + 4 + end + 1)
 }
 
 /// A picture as the VIC-II wants it.
-struct Picture {
+pub(crate) struct Picture {
     bitmap: Vec<u8>,
     cells: Vec<u8>,
     /// Colour RAM and the background, for multicolour.
@@ -241,17 +261,22 @@ fn picture(screen: &Screen<'_>) -> Result<Picture, Error> {
     })
 }
 
-/// The BASIC line, `10 SYS2061`, and the machine code it calls.
-fn loader(start: Start, picture: Option<&Picture>) -> Vec<u8> {
-    const LINE: [u8; 12] = [0x0b, 0x08, 10, 0, 0x9e, b'2', b'0', b'6', b'1', 0, 0, 0];
-    let resident = resident(start, picture.is_some());
+/// The BASIC line, `10 SYS2061` on the C64, and the machine code it calls.
+pub(crate) fn loader(layout: Layout, start: Start, picture: Option<&Picture>) -> Vec<u8> {
+    let [low, high] = (layout.basic_start + 10).to_le_bytes();
+    let mut line = vec![low, high, 10, 0, 0x9e];
+    // Four digits, wherever a Commodore's BASIC starts.
+    line.extend(format!("{}", layout.basic_start + 12).bytes());
+    line.extend([0, 0, 0]);
+    debug_assert_eq!(line.len(), 12);
+    let resident = resident(layout, start, picture.is_some());
     // The data's addresses depend on the code's length, which doesn't depend
     // on them.
-    let base = BASIC_START + 12;
+    let base = layout.basic_start + 12;
     let length = setup(0, &resident, picture).len();
     #[allow(clippy::cast_possible_truncation)]
     let data = base + length as u16;
-    let mut out = LINE.to_vec();
+    let mut out = line;
     out.extend(setup(data, &resident, picture));
     out.extend(&resident);
     if let Some(picture) = picture {
@@ -305,7 +330,7 @@ fn setup(data: u16, resident: &[u8], picture: Option<&Picture>) -> Vec<u8> {
 }
 
 /// Load the program over the loader, put the screen back, and start it.
-fn resident(start: Start, screen: bool) -> Vec<u8> {
+fn resident(layout: Layout, start: Start, screen: bool) -> Vec<u8> {
     let build = |name: u16| {
         let mut a = Asm::default();
         // SETNAM
@@ -344,9 +369,9 @@ fn resident(start: Start, screen: bool) -> Vec<u8> {
             Start::Run => {
                 a.immediate(0xb0, 9);
                 // Relink the lines, CLR, and run from the first, as RUN does
-                a.absolute(0x20, 0xa533);
-                a.absolute(0x20, 0xa659);
-                a.absolute(0x4c, 0xa7ae);
+                a.absolute(0x20, layout.relink);
+                a.absolute(0x20, layout.clear);
+                a.absolute(0x4c, layout.run);
             }
         }
         // ?LOAD ERROR: LDX #29; JMP ($0300)
@@ -440,7 +465,7 @@ mod tests {
         for (load, entry) in [(0xc000, None), (0x0801, Some(0x0801))] {
             let made = files(&code(&STUB, load, entry), None).unwrap();
             assert_eq!(made.first.load_address, BASIC_START);
-            assert!(starts_with_a_basic_line(&made.first.data));
+            assert!(starts_with_a_basic_line(&made.first.data, BASIC_START));
             let code = made.code.unwrap();
             assert_eq!((code.load_address, &code.data[..]), (load, &STUB[..]));
         }
@@ -452,7 +477,7 @@ mod tests {
     fn the_resident_part_fits_the_space_the_c64_leaves() {
         for start in [Start::Run, Start::Jump(0xc000)] {
             for screen in [false, true] {
-                let size = resident(start, screen).len();
+                let size = resident(LAYOUT, start, screen).len();
                 assert!(size <= usize::from(RESIDENT_END - RESIDENT), "{size}");
             }
         }

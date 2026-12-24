@@ -3941,6 +3941,7 @@ usage:
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
   commodore-c64          a .tap that SHIFT and RUN/STOP load and start
+  commodore-vic-20       the same, for the VIC-20
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it.
                          With --screen, it shows the screen first
   acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
@@ -3958,6 +3959,11 @@ On the C64 --code can be a .prg, which holds its own load address; leave out
 line, that starts it; any other gets a small loader. There is no loading
 screen, because the C64 blanks the picture while it reads a tape. For a BASIC
 listing, use `build198x basic` with -o <out.tap>.
+
+The VIC-20 takes the same options and --ram, the RAM added: none (default), 3k,
+8k, 16k or 24k. The program must lie within 4097-7679 ($1001-$1DFF), 1025-7679
+($0401-$1DFF) with 3k, or from 4609 ($1201) to 16383, 24575 or 32767 with 8k,
+16k or 24k. The tape works only with the RAM it was made for.
 
 On the BBC Micro it must lie within 3584-31743 (&0E00-&7BFF), between the
 system's workspace and the MODE 7 screen, or below the loading screen. For a BASIC listing, use
@@ -4017,6 +4023,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         (None, None, None, None, None, None);
     let (mut model, mut name, mut code_name, mut screen_name) = (None, None, None, None);
     let (mut machine, mut speed, mut screen_mode, mut palette) = (None, None, None, None);
+    let mut ram = None;
     let (mut border, mut paper, mut ink) = (None, None, None);
     let mut banks = Vec::new();
     let mut force = false;
@@ -4060,6 +4067,7 @@ fn tape_command(args: &[String]) -> ExitCode {
             "--speed" => &mut speed,
             "--screen-mode" => &mut screen_mode,
             "--palette" => &mut palette,
+            "--ram" => &mut ram,
             other => {
                 return fail(
                     &format!("unknown argument `{other}`\n\n{TAPE_USAGE}"),
@@ -4090,7 +4098,12 @@ fn tape_command(args: &[String]) -> ExitCode {
             return fail("--bank needs --model 128k", exit::USAGE);
         }
     }
-    if machine == Some("commodore-c64") {
+    if ram.is_some() && machine != Some("commodore-vic-20") {
+        return fail("--ram is for the VIC-20", exit::USAGE);
+    }
+    if let Some(id @ ("commodore-c64" | "commodore-vic-20")) = machine {
+        let vic_20 = id == "commodore-vic-20";
+        let short = if vic_20 { "VIC-20" } else { "C64" };
         let others = [
             ("--screen", screen),
             ("--basic", basic),
@@ -4106,15 +4119,28 @@ fn tape_command(args: &[String]) -> ExitCode {
         ];
         return match others.iter().find(|(_, given)| given.is_some()) {
             Some(("--screen", _)) => fail(
-                "a C64 tape can't show a loading screen: the machine blanks the picture while it reads a tape",
+                if vic_20 {
+                    "there is no loading screen for the VIC-20"
+                } else {
+                    "a C64 tape can't show a loading screen: the machine blanks the picture while it reads a tape"
+                },
                 exit::USAGE,
             ),
             Some(("--basic", _)) => fail(
-                "for a C64 listing, use `build198x basic` with -o <out.tap>",
+                &format!("for a {short} listing, use `build198x basic` with -o <out.tap>"),
                 exit::USAGE,
             ),
-            Some((flag, _)) => fail(&format!("{flag} is not for the C64"), exit::USAGE),
-            None => match c64_tape(code, load, entry, output, name, force, fmt) {
+            Some((flag, _)) => fail(&format!("{flag} is not for the {short}"), exit::USAGE),
+            None => match commodore_tape(
+                vic_20.then_some(ram),
+                code,
+                load,
+                entry,
+                output,
+                name,
+                force,
+                fmt,
+            ) {
                 Ok(report) => {
                     println!("{report}");
                     ExitCode::SUCCESS
@@ -4409,8 +4435,22 @@ fn bbc_screen_options<'a>(
     Ok(Some((path, mode, palette)))
 }
 
-/// The C64 half of `tape`: a `.tap` that SHIFT and RUN/STOP load and start.
-fn c64_tape(
+/// What `--ram` accepts.
+const RAM_SIZES: &str = "--ram is none, 3k, 8k, 16k or 24k";
+
+/// The VIC-20's memory, from `--ram`.
+fn vic_20_memory(ram: Option<&str>) -> Result<build198x::vic20::Memory, (String, u8)> {
+    ram.map_or(Some(build198x::vic20::Memory::default()), |ram| {
+        build198x::vic20::Memory::from_name(ram)
+    })
+    .ok_or_else(|| (RAM_SIZES.to_owned(), exit::USAGE))
+}
+
+/// The Commodore half of `tape`: a `.tap` that SHIFT and RUN/STOP load and
+/// start. `vic_20` holds `--ram` if that is the machine.
+#[allow(clippy::too_many_arguments)]
+fn commodore_tape(
+    vic_20: Option<Option<&str>>,
     code: Option<&str>,
     load: Option<&str>,
     entry: Option<&str>,
@@ -4419,7 +4459,13 @@ fn c64_tape(
     force: bool,
     fmt: AdfFormat,
 ) -> Result<String, (String, u8)> {
-    use build198x::tape::commodore_c64::{build, tape_name};
+    use build198x::tape::{commodore_c64, commodore_vic_20};
+    let memory = vic_20.map(vic_20_memory).transpose()?;
+    let id = if memory.is_some() {
+        "commodore-vic-20"
+    } else {
+        "commodore-c64"
+    };
     let usage = |message: String| (message, exit::USAGE);
     let (Some(path), Some(output)) = (code, output) else {
         return Err(usage(format!(
@@ -4445,9 +4491,15 @@ fn c64_tape(
         entry,
     };
     // A name taken from the file is made to fit; one asked for is not.
-    let stem = (out.file_stem()).map_or_else(String::new, |s| tape_name(&s.to_string_lossy()));
-    let built = build(&program, name.unwrap_or(&stem))
-        .map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    let stem = (out.file_stem()).map_or_else(String::new, |s| {
+        commodore_c64::tape_name(&s.to_string_lossy())
+    });
+    let name = name.unwrap_or(&stem);
+    let built = match memory {
+        Some(memory) => commodore_vic_20::build(&program, memory, name),
+        None => commodore_c64::build(&program, name),
+    };
+    let built = built.map_err(|e| (e.message, basic_error_code(e.kind)))?;
     write_atomic(out, &built.bytes).map_err(|e| (e.to_string(), exit::OUTPUT))?;
     let files = built.files.iter();
     Ok(if fmt == AdfFormat::Json {
@@ -4460,7 +4512,7 @@ fn c64_tape(
             })
             .collect();
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"commodore-c64\",\"format\":\"commodore-c64-tap\",\"bytes\":{},\"files\":[{}]}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{id}\",\"format\":\"commodore-c64-tap\",\"bytes\":{},\"files\":[{}]}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
@@ -4739,9 +4791,10 @@ fn bbc_tape(
 }
 
 /// `build198x basic <in.bas> --machine <id> -o <out> [--name <name>]
-/// [--no-autorun] [--dialect <version>] [--ascii] [--format text|json]` —
+/// [--no-autorun] [--dialect <version>] [--ascii] [--ram <size>] [--format text|json]` —
 /// tokenise a listing and write the file its machine loads (`.tap` for the
-/// Spectrum, `.prg` or `.tap` for the C64, `.uef` for the BBC Micro, `.cdt` for the CPC).
+/// Spectrum, `.prg` or `.tap` for the C64 and VIC-20, `.uef` for the BBC Micro,
+/// `.cdt` for the CPC).
 ///
 /// The output is written atomically but without a clobber check: a Makefile
 /// rebuilds its outputs in place. Nothing is written when the listing fails
@@ -4761,6 +4814,7 @@ fn basic_command(args: &[String]) -> ExitCode {
     let mut autorun = true;
     let mut dialect: Option<&String> = None;
     let mut ascii = false;
+    let mut ram: Option<&String> = None;
     let mut force = false;
     let mut i = 0;
     while i < args.len() {
@@ -4776,7 +4830,7 @@ fn basic_command(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, acorn-bbc-micro or amstrad-cpc)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro or amstrad-cpc)"
                             ));
                         }
                     },
@@ -4805,6 +4859,13 @@ fn basic_command(args: &[String]) -> ExitCode {
                 }
             }
             "--ascii" => ascii = true,
+            "--ram" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => ram = Some(v),
+                    None => return basic_arg_error("--ram needs a size"),
+                }
+            }
             "--no-autorun" => autorun = false,
             "--force" => force = true,
             other if other.starts_with('-') && other.len() > 1 => {
@@ -4830,6 +4891,16 @@ fn basic_command(args: &[String]) -> ExitCode {
         Ok(m) => m,
         Err(e) => return basic_arg_error(&e),
     };
+    let machine = match ram {
+        None => machine,
+        Some(ram) => match machine.with_ram(ram) {
+            Some(m) => m,
+            None if matches!(machine, build198x::basic::Machine::CommodoreVic20(_)) => {
+                return basic_arg_error(RAM_SIZES);
+            }
+            None => return basic_arg_error("--ram is for the VIC-20"),
+        },
+    };
     let ascii = match (ascii, machine) {
         (false, _) => None,
         (true, build198x::basic::Machine::AmstradCpc(basic)) => Some(basic),
@@ -4846,13 +4917,13 @@ fn basic_command(args: &[String]) -> ExitCode {
         out.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(extension))
     };
-    let c64_tape = machine == build198x::basic::Machine::CommodoreC64 && has_extension("tap");
-    if !c64_tape && !has_extension(machine.extension()) {
-        let or_tape = if machine == build198x::basic::Machine::CommodoreC64 {
-            " or .tap"
-        } else {
-            ""
-        };
+    let has_tape = matches!(
+        machine,
+        build198x::basic::Machine::CommodoreC64 | build198x::basic::Machine::CommodoreVic20(_)
+    );
+    let commodore_tape = has_tape && has_extension("tap");
+    if !commodore_tape && !has_extension(machine.extension()) {
+        let or_tape = if has_tape { " or .tap" } else { "" };
         return basic_arg_error(&format!(
             "{out_path}: {} builds a .{}{or_tape} file",
             machine.id(),
@@ -4904,7 +4975,12 @@ fn basic_command(args: &[String]) -> ExitCode {
 
     let built = match ascii {
         Some(basic) => build198x::basic::build_ascii(basic, &source, &name),
-        None if c64_tape => build198x::basic::build_c64_tape(&source, &name),
+        None if commodore_tape => match machine {
+            build198x::basic::Machine::CommodoreVic20(memory) => {
+                build198x::basic::build_vic_20_tape(&source, memory, &name)
+            }
+            _ => build198x::basic::build_c64_tape(&source, &name),
+        },
         None => build198x::basic::build(machine, &source, &name, autorun),
     };
     let built = match built {
@@ -4994,7 +5070,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_lint_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, acorn-bbc-micro or amstrad-cpc)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro or amstrad-cpc)"
                             ));
                         }
                     },
@@ -5148,13 +5224,14 @@ fn basic_lint_usage() -> String {
          \x20 string-var-name   a string variable longer than one letter (Spectrum)\n\
          \x20 keyword-var-name  a variable named like a keyword (Spectrum)\n\
          \x20 statement-keyword a statement not starting with a keyword (Spectrum)\n\
-         \x20 keyword-in-name   a keyword with name letters on both sides (C64)\n\
-         \x20 var-name-clash    names sharing their first two characters (C64)\n\
+         \x20 keyword-in-name   a keyword with name letters on both sides (C64, VIC-20)\n\
+         \x20 var-name-clash    names sharing their first two characters (C64, VIC-20)\n\
          \x20 proc-name-gap     a space between PROC or FN and its name (BBC Micro)\n\
          \x20 line-order        a duplicate or descending line number (all)\n\n\
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
-         \x20                        acorn-bbc-micro | amstrad-cpc (required)\n\
+         \x20                        commodore-vic-20 | acorn-bbc-micro |\n\
+         \x20                        amstrad-cpc (required)\n\
          \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default) or 1.1\n\
          \x20 --fix                  rewrite each listing to its listed form (mends\n\
          \x20                        listing-form and stored-space), then report\n\
@@ -5231,14 +5308,17 @@ fn basic_usage() -> String {
          built. Errors name the source line (in.bas:12: ...) and write nothing.\n\n\
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
-         \x20                        acorn-bbc-micro | amstrad-cpc (required)\n\
+         \x20                        commodore-vic-20 | acorn-bbc-micro |\n\
+         \x20                        amstrad-cpc (required)\n\
          \x20 -o, --output <path>    the file to write (required): .tap for the\n\
-         \x20                        Spectrum, .prg for the C64 (a PRG at $0801), or\n\
-         \x20                        .tap for a C64 tape,\n\
+         \x20                        Spectrum, .prg or a .tap tape for the C64 and\n\
+         \x20                        VIC-20,\n\
          \x20                        .uef for the BBC Micro, .cdt for the CPC\n\
          \x20 --name <name>          tape header name (default: the -o file stem),\n\
          \x20                        cut to 10 characters, or 16 on the CPC and\n\
-         \x20                        C64; a .prg has none\n\
+         \x20                        Commodores; a .prg has none\n\
+         \x20 --ram <size>           RAM added to the VIC-20: none (default), 3k, 8k,\n\
+         \x20                        16k or 24k; it decides where the program goes\n\
          \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default), which every\n\
          \x20                        model runs, or 1.1 for the 664 and 6128\n\
          \x20 --ascii                write the listing as plain text, as\n\

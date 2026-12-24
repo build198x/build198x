@@ -33,8 +33,16 @@ A full 16K cartridge started with every byte right in Emu198x. The same ROM,
 split into two blocks for the test, did the same in MAME, and so did an 8K
 cartridge as made. None has been run in VICE or on a real C64.
 
+## The VIC-20 (2026-12-24)
+
+`--machine commodore-vic-20` makes an 8K cartridge at `$A000`. The same choices
+hold, with `A0CBM` as the header's mark and programs starting at `$A020`. RESTORE
+has to be acknowledged, or the VIC-20 ignores the next press, so the header sends
+it to two instructions that do that and return.
+[The tape's record](demand-gate-tape-master.md) covers the rest.
+
 ## Out of scope
 
 Bank-switched cartridges such as EasyFlash, Ultimax cartridges, BASIC programs,
-programs copied to RAM before they start, loading screens, and raw ROM files for
-an EPROM programmer.
+programs copied to RAM before they start, loading screens, and raw C64 ROM files
+for an EPROM programmer.

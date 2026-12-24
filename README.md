@@ -15,8 +15,8 @@ build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a 
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
-build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 disk
-build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64 cartridge
+build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 or VIC-20 disk
+build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64 or VIC-20 cartridge
 ```
 
 ## The tools
@@ -43,11 +43,11 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`plus3`** — masters a Spectrum +3 disk whose machine-code program the **Loader** menu option starts, with an optional loading screen. See [Standard Spectrum +3 disks](#standard-spectrum-3-disks).
 
-**`d64`** — masters a C64 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks).
+**`d64`** — masters a C64 or VIC-20 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks) and [VIC-20 media](#vic-20-media).
 
-**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on. See [C64 cartridges](#c64-cartridges).
+**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, or an 8K VIC-20 one. See [C64 cartridges](#c64-cartridges) and [VIC-20 media](#vic-20-media).
 
-**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
+**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 or VIC-20 `.prg` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
 **`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
@@ -256,10 +256,11 @@ build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 ```
 
 `--machine` picks the machine (`sinclair-zx-spectrum`, `commodore-c64`,
-`acorn-bbc-micro` or `amstrad-cpc`); the
+`commodore-vic-20`, `acorn-bbc-micro` or `amstrad-cpc`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
-Spectrum, a `.prg` at `$0801` or a `.tap` tape for the C64, a `.uef` tape for the BBC Micro
+Spectrum, a `.prg` at `$0801` or a `.tap` tape for the C64, the same for the VIC-20 at
+the address its [RAM](#vic-20-media) sets, a `.uef` tape for the BBC Micro
 (BASIC II on a Model B), a `.cdt` tape for the Amstrad CPC. An existing output is replaced
 only with `--force`; a Makefile rule can start with `rm -f $@` instead.
 
@@ -310,8 +311,8 @@ reports each finding as `file:line:column: rule: message`:
 | `string-var-name` | Spectrum | string variables longer than one letter (`name$`), which the ROM rejects |
 | `keyword-var-name` | Spectrum | a variable named like a keyword (`ink`), which the tokeniser can turn into a token |
 | `statement-keyword` | Spectrum | a statement that does not start with a command keyword, such as C64-style `GOTO 10` or `x=1` (the Spectrum needs `GO TO` and `LET`). The ROM's editor refuses the line and a tape built from it stops with C Nonsense in BASIC. A statement starts at the start of the line, after a `:` outside strings and `REM`, and after `THEN`; an empty statement (`::`, a trailing `:`) is fine |
-| `keyword-in-name` | C64 | a keyword with name letters on both sides (`SCORE` holds `OR`), which BASIC V2 turns into a token, so it is not one variable. One-sided contact (`FORI`, `PRINTA`) is ordinary unspaced BASIC V2 and is not flagged |
-| `var-name-clash` | C64 | variables that share their first two characters and type (`SCORE`, `SCALE`), which BASIC V2 treats as one |
+| `keyword-in-name` | C64, VIC-20 | a keyword with name letters on both sides (`SCORE` holds `OR`), which BASIC V2 turns into a token, so it is not one variable. One-sided contact (`FORI`, `PRINTA`) is ordinary unspaced BASIC V2 and is not flagged |
+| `var-name-clash` | C64, VIC-20 | variables that share their first two characters and type (`SCORE`, `SCALE`), which BASIC V2 treats as one |
 | `proc-name-gap` | BBC Micro | a space between `PROC` or `FN` and its name (`PROC train`). BASIC II reports `Bad call`, or stores a definition that can't be found |
 | `line-order` | all | duplicate or descending line numbers |
 
@@ -469,6 +470,37 @@ that loads at 32768 (`$8000`) with its own `CBM80` header is used as it is.
 Both sizes start in Emu198x, and the file is laid out the way VICE's loader
 expects, though it hasn't been run in VICE. MAME 0.289 starts the 8K size but
 not the 16K one, because it expects a 16K file to hold two 8K halves.
+
+## VIC-20 media
+
+```sh
+build198x tape --machine commodore-vic-20 --code game.prg -o game.tap
+build198x d64 --machine commodore-vic-20 --code game.prg -o game.d64
+build198x crt --machine commodore-vic-20 --code game.bin --load-address 40992 -o game.crt
+build198x basic game.bas --machine commodore-vic-20 --ram 8k -o game.tap
+build198x d64 --machine commodore-vic-20 --basic game.bas -o game.d64
+```
+
+These work as they do for the C64. SHIFT and RUN/STOP load and start a tape,
+`LOAD"*",8` and `RUN` start a disk, and a cartridge starts when the VIC-20 is
+switched on. There is no loading screen.
+
+**Tapes and disks work only with the RAM they were made for**, because adding RAM
+moves where BASIC programs start. `--ram` says how much is added:
+
+| `--ram` | BASIC starts at | The program must end by |
+|---|---|---|
+| `none` (the default) | 4097 (`$1001`) | 7679 (`$1DFF`) |
+| `3k` | 1025 (`$0401`) | 7679 (`$1DFF`) |
+| `8k` | 4609 (`$1201`) | 16383 (`$3FFF`) |
+| `16k` | 4609 (`$1201`) | 24575 (`$5FFF`) |
+| `24k` | 4609 (`$1201`) | 32767 (`$7FFF`) |
+
+**A cartridge is 8K**, and its program runs from the ROM. Assemble it to lie
+within 40992–49151 (`$A020`–`$BFFF`), or give a program that loads at 40960
+(`$A000`) with its own `A0CBM` header, which is used as it is. An output named
+`.crt` suits VICE and Emu198x. One named `.a0` or `.rom` is the ROM alone, for
+MAME or an EPROM.
 
 ## Trying them on a real machine
 

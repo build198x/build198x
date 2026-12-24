@@ -73,7 +73,7 @@ because Build198x is a consumer that is not their producer.
 ## Scope fence
 
 **In:** stock-ROM tokenisation; a self-starting Spectrum TAP; a C64 PRG at
-`$0801`, or a TAP tape; a BBC Micro UEF tape; an Amstrad CPC
+`$0801`, or a TAP tape; the same for the VIC-20, where its RAM puts it; a BBC Micro UEF tape; an Amstrad CPC
 CDT tape, stored or plain text; lint, which runs before every build so a Makefile cannot build a
 listing that fails it.
 

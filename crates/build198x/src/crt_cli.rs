@@ -1,9 +1,9 @@
-//! `build198x crt`: a C64 cartridge that starts at power-on.
+//! `build198x crt`: a C64 or VIC-20 cartridge that starts at power-on.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use build198x::crt::{NAME_LENGTH, build};
+use build198x::crt::{NAME_LENGTH, VicFormat, build, build_vic_20};
 
 use crate::d64_cli::{check_load_address, split_load_address};
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     write_atomic,
 };
 
-const USAGE: &str = "build198x crt — master a C64 cartridge that starts at power-on
+const USAGE: &str = "build198x crt — master a C64 or VIC-20 cartridge that starts at power-on
 
 usage:
   build198x crt --code <game.prg> -o <out.crt> [options]
@@ -26,7 +26,13 @@ The tool adds a header and a start-up that sets the machine up as the C64 does
 at power-on. A program that loads at 32768 ($8000) and has its own CBM80 header
 is used as it is.
 
+For a VIC-20, give --machine commodore-vic-20. The cartridge is 8K, and the
+program must lie within 40992-49151 ($A020-$BFFF), or start at 40960 ($A000)
+with its own A0CBM header. An output named .a0 or .rom is the ROM alone, for
+MAME or an EPROM.
+
 options:
+  --machine <id>           commodore-c64 (default) or commodore-vic-20
   --load-address <decimal> where a raw file loads; a .prg says so itself
   --entry <decimal>        address the program starts at (default: the load
                            address)
@@ -52,7 +58,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let usage = |message: String| (message, exit::USAGE);
     let (format, args) = adf_take_format(args).map_err(usage)?;
     let (mut code, mut load, mut entry, mut output, mut name) = (None, None, None, None, None);
-    let mut force = false;
+    let (mut machine, mut force) = (None, false);
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
         let target = match flag {
@@ -61,6 +67,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
                 force = true;
                 continue;
             }
+            "--machine" => &mut machine,
             "--code" => &mut code,
             "--load-address" => &mut load,
             "--entry" => &mut entry,
@@ -78,6 +85,16 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let (Some(code), Some(output)) = (code, output) else {
         return Err(usage(format!("--code and -o are required\n\n{USAGE}")));
     };
+    let machine = machine.unwrap_or("commodore-c64");
+    let vic_20 = match machine {
+        "commodore-c64" => false,
+        "commodore-vic-20" => true,
+        other => {
+            return Err(usage(format!(
+                "unknown machine `{other}` (use commodore-c64 or commodore-vic-20)"
+            )));
+        }
+    };
     let address = |flag: &str, value: Option<&str>| {
         (value.map(str::parse::<u16>).transpose())
             .map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
@@ -86,7 +103,20 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let entry = address("--entry", entry)?;
     check_load_address(code, load).map_err(|m| usage(m.to_owned()))?;
     let out = Path::new(output);
-    check_master_output(out, "crt", &[code], force)
+    let extension = (out.extension().and_then(|e| e.to_str()))
+        .map(str::to_ascii_lowercase)
+        .filter(|e| vic_20 && (e == "a0" || e == "rom"));
+    let vic_format = if extension.is_some() {
+        VicFormat::Rom
+    } else {
+        VicFormat::Crt
+    };
+    if vic_format == VicFormat::Rom && name.is_some() {
+        return Err(usage(
+            "--name goes in a .crt; a ROM alone has none".to_owned(),
+        ));
+    }
+    check_master_output(out, extension.as_deref().unwrap_or("crt"), &[code], force)
         .map_err(|(message, code)| (message.to_owned(), code))?;
     let payload =
         std::fs::read(code).map_err(|e| (format!("cannot read {code}: {e}"), exit::INPUT))?;
@@ -101,15 +131,25 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
         })
         .unwrap_or_default()
         .replace(|c: char| !(' '..='~').contains(&c), "?");
-    let built = build(program, load_address, entry, name.unwrap_or(stem.trim()))
-        .map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    let name = name.unwrap_or(stem.trim());
+    let built = if vic_20 {
+        build_vic_20(program, load_address, entry, name, vic_format)
+    } else {
+        build(program, load_address, entry, name)
+    };
+    let built = built.map_err(|e| (e.message, basic_error_code(e.kind)))?;
     write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
 
     let kilobytes = built.rom_size / 1024;
+    let stored = match (vic_20, vic_format) {
+        (false, _) => "commodore-c64-crt",
+        (true, VicFormat::Crt) => "commodore-vic-20-crt",
+        (true, VicFormat::Rom) => "rom",
+    };
     Ok(if format == AdfFormat::Json {
         let entry = (built.entry).map_or_else(|| "null".to_owned(), |entry| entry.to_string());
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"commodore-c64\",\"format\":\"commodore-c64-crt\",\"bytes\":{},\"rom_size\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{entry}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{machine}\",\"format\":\"{stored}\",\"bytes\":{},\"rom_size\":{},\"code_length\":{},\"load_address\":{load_address},\"entry\":{entry}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),

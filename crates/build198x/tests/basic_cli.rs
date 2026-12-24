@@ -537,3 +537,25 @@ fn build_refuses_a_statement_that_does_not_start_with_a_keyword() {
     assert!(!err.contains(": listing-form:"), "{err}");
     assert!(!dir.path().join("a.tap").exists());
 }
+
+#[test]
+fn a_vic_20_listing_goes_where_its_ram_puts_it() {
+    let dir = TempDir::new("vic-20");
+    std::fs::write(dir.path().join("a.bas"), "10 PRINT\n").expect("write listing");
+    let run = |machine: &str, more: &[&str]| {
+        let args = ["basic", "a.bas", "--force", "--machine", machine];
+        run_in(dir.path(), &[&args[..], more].concat())
+    };
+    let vic = "commodore-vic-20";
+    for (ram, start) in [(&[][..], [1, 0x10]), (&["--ram", "8k"], [1, 0x12])] {
+        let (code, _, err) = run(vic, &[ram, &["-o", "a.prg"]].concat());
+        assert_eq!(code, 0, "{err}");
+        let prg = std::fs::read(dir.path().join("a.prg")).expect("read prg");
+        assert_eq!(prg[..2], start);
+        let (code, _, err) = run(vic, &[ram, &["-o", "a.tap"]].concat());
+        assert_eq!(code, 0, "{err}");
+    }
+    assert_eq!(run(vic, &["--ram", "9k", "-o", "a.prg"]).0, 2);
+    let (code, _, err) = run("commodore-c64", &["--ram", "8k", "-o", "a.prg"]);
+    assert_eq!((code, err.contains("for the VIC-20")), (2, true), "{err}");
+}

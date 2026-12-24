@@ -11,7 +11,7 @@
 //! [`c64`](crate::c64). This module joins them.
 
 use crate::basic::Error;
-use crate::c64::{CODE_NAME, File, Program, RAM_END, files};
+use crate::c64::{CODE_NAME, File, Files, Program, RAM_END, files};
 use format198x_commodore_c64_tap::{TapImage, TapSystem, TapVideo, encode_tap};
 use format198x_commodore_cassette::{Program as TapeFile, ProgramKind, Timing};
 
@@ -32,13 +32,9 @@ pub struct Built {
     pub files: Vec<(String, u16, usize)>,
 }
 
-/// Compose the tape. `name` is the first file's.
-///
-/// # Errors
-/// Refuses whatever [`files`] does, a program that loads beneath the BASIC
-/// ROM, and a name that isn't up to 16 capitals, digits, spaces, full stops
-/// and hyphens.
-pub fn build(program: &Program<'_>, name: &str) -> Result<Built, Error> {
+/// Refuse a name that isn't up to 16 capitals, digits, spaces, full stops and
+/// hyphens.
+pub(super) fn check_name(name: &str) -> Result<(), Error> {
     let allowed = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b" .-".contains(&b);
     if name.is_empty()
         || name.len() > NAME_LENGTH
@@ -49,6 +45,17 @@ pub fn build(program: &Program<'_>, name: &str) -> Result<Built, Error> {
             "tape name `{name}` must be 1 to {NAME_LENGTH} capital letters, digits, spaces, full stops and hyphens"
         )));
     }
+    Ok(())
+}
+
+/// Compose the tape. `name` is the first file's.
+///
+/// # Errors
+/// Refuses whatever [`files`] does, a program that loads beneath the BASIC
+/// ROM, and a name that isn't up to 16 capitals, digits, spaces, full stops
+/// and hyphens.
+pub fn build(program: &Program<'_>, name: &str) -> Result<Built, Error> {
+    check_name(name)?;
     if let Program::Code {
         code, load_address, ..
     } = *program
@@ -66,6 +73,16 @@ pub fn build(program: &Program<'_>, name: &str) -> Result<Built, Error> {
         }
     }
     let files = files(program, None)?;
+    record(files, name, &Timing::C64_PAL, TapSystem::C64)
+}
+
+/// Record the files on a tape for one machine, at its European speed.
+pub(super) fn record(
+    files: Files,
+    name: &str,
+    timing: &Timing,
+    system: TapSystem,
+) -> Result<Built, Error> {
     let on_tape = [(name, Some(files.first)), (CODE_NAME, files.code)];
     let mut pulses = Vec::new();
     let mut listed = Vec::new();
@@ -80,12 +97,12 @@ pub fn build(program: &Program<'_>, name: &str) -> Result<Built, Error> {
             load_address,
             data,
         };
-        let file = file.to_pulses(&Timing::C64_PAL);
+        let file = file.to_pulses(timing);
         pulses.extend(file.map_err(|e| Error::build(e.to_string()))?);
     }
     let image = TapImage {
         version: 1,
-        system: TapSystem::C64,
+        system,
         video: TapVideo::Pal,
         pulses,
     };
