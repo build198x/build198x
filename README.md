@@ -16,6 +16,7 @@ build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a pr
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
 build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 disk
+build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64 cartridge
 ```
 
 ## The tools
@@ -41,6 +42,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
 
 **`d64`** — masters a C64 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks).
+
+**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on. See [C64 cartridges](#c64-cartridges).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 `.prg` at `$0801` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -403,6 +406,26 @@ colour. The screen goes back to normal before the program starts.
 A program must lie within 2049–53247 (`$0801`–`$CFFF`), or end by 52223
 (`$CBFF`) with a loading screen. It can load beneath the BASIC ROM
 (40960–49151), but can't start there.
+
+## C64 cartridges
+
+```sh
+build198x crt --code game.prg -o game.crt
+build198x crt --code game.bin --load-address 32800 -o game.crt
+```
+
+This makes a plain cartridge that starts when the C64 is switched on: 8K if the
+program ends by 40959 (`$9FFF`), and otherwise 16K. The program runs from the
+cartridge's ROM, so assemble it to lie within 32800–49151 (`$8020`–`$BFFF`) and
+keep its variables in RAM. In a 16K cartridge the ROM takes BASIC's place.
+
+The tool adds a header, and a start-up that sets the machine up as the C64 does
+for itself. The program then starts at `--entry`, or at its first byte. A program
+that loads at 32768 (`$8000`) with its own `CBM80` header is used as it is.
+
+Both sizes start in Emu198x, and the file is laid out the way VICE's loader
+expects, though it hasn't been run in VICE. MAME 0.289 starts the 8K size but
+not the 16K one, because it expects a 16K file to hold two 8K halves.
 
 ## Exit codes
 

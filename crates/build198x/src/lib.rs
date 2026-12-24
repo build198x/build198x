@@ -32,6 +32,7 @@ pub mod basic;
 pub mod beeper;
 pub mod c64;
 pub mod convert;
+pub mod crt;
 pub mod d64;
 pub mod dfs;
 pub mod format;

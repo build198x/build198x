@@ -92,6 +92,7 @@ use format198x_commodore_amiga_adf as adf;
 use mediaspec198x::{ConstraintRule, PaletteModel, Rgb};
 
 mod amsdos_cli;
+mod crt_cli;
 mod d64_cli;
 mod dfs_cli;
 mod hdf_cli;
@@ -146,6 +147,7 @@ fn main() -> ExitCode {
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
             "amsdos" => amsdos_cli::command(rest),
+            "crt" => crt_cli::command(rest),
             "d64" => d64_cli::command(rest),
             "dfs" => dfs_cli::command(rest),
             "hdf" => hdf_cli::command(rest),
@@ -2414,6 +2416,7 @@ fn top_usage() -> String {
          \x20 {name} plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>\n\
          \x20 {name} dfs --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.ssd>\n\
          \x20 {name} d64 --code <game.prg> | --basic <in.bas> -o <out.d64>\n\
+         \x20 {name} crt --code <game.prg> -o <out.crt>\n\
          \x20 {name} amsdos --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.dsk>\n\
          \x20 {name} tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} --version\n\
@@ -4311,6 +4314,7 @@ fn check_master_output(
             "ssd" => "output must have a .ssd extension",
             "dsk" => "output must have a .dsk extension",
             "d64" => "output must have a .d64 extension",
+            "crt" => "output must have a .crt extension",
             _ => "output must have a .tap extension",
         };
         return Err((message, exit::USAGE));
