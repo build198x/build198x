@@ -3756,8 +3756,9 @@ loader options:
 
 The program starts with bank 0 in view and paging on. Bank 7 past the second
 screen (56064 and up) is +3DOS's workspace. If --bank 7 fills any of it, the
-program starts with interrupts off and can't use the disk system afterwards,
-and the same addresses must be free in bank 0.
+program starts with interrupts off and can't use the disk system afterwards.
+If bank 0 uses the same addresses, bank 7 is read without +3DOS: a red border
+means a sector can't be read and is being tried again.
 
 options:
   --format text|json       report format (default: text)

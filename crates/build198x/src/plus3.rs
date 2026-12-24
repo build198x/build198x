@@ -6,6 +6,7 @@
 //! never rewrites that, so its file names, `CLEAR` and `USR` are its author's.
 
 use crate::basic::{Error, Machine, lint};
+use crate::plus3_reader::{self as reader, Position};
 use crate::spectrum_banks::{self as banked, Bank, Pager, Plan};
 use crate::tape::sinclair_zx_spectrum::{PROG, basic_lines};
 use format198x_amstrad_cpc_dsk::plus3::{self, File};
@@ -20,6 +21,8 @@ pub const AUTHORED_CODE_FILE: &str = "DIAG.BIN";
 
 /// The file of machine code that puts each bank in place.
 const PAGER_FILE: &str = "PAGER.BIN";
+/// Bytes in a +3DOS file header.
+const HEADER: usize = 128;
 /// One past the highest address the stack may use when +3DOS is called
 /// directly (*ZX Spectrum +3* manual, part 27).
 const DOS_STACK_LIMIT: u16 = 0xbfe0;
@@ -80,10 +83,13 @@ pub fn build(loader: Loader<'_>, code: &[u8], load_address: u16) -> Result<Built
 /// [takes over](Bank::takes_over) bank 7, interrupts are off and +3DOS can no
 /// longer be used.
 ///
+/// Such a block normally waits in bank 0 until the rest has loaded. If its
+/// addresses are in use there, its file has no +3DOS header and is read into
+/// place without +3DOS.
+///
 /// # Errors
-/// As [`build`]. Also refuses banks with an authored loader, blocks that don't
-/// fit their bank or that overlap, and a bank 7 that takes over while its
-/// addresses are in use in bank 0, where it has to wait.
+/// As [`build`]. Also refuses banks with an authored loader, and blocks that
+/// don't fit their bank or that overlap.
 pub fn build_with_banks(
     loader: Loader<'_>,
     code: &[u8],
@@ -95,14 +101,16 @@ pub fn build_with_banks(
     }
     let end = u32::from(load_address).saturating_add(u32::try_from(code.len()).unwrap_or(u32::MAX));
     let extent = (u32::from(load_address), end);
-    let plan = banked::plan(banks, extent)?;
-    plan.check_disk(extent)?;
+    let mut plan = banked::plan(banks, extent)?;
+    let direct = plan.take_unplaceable(extent);
     if !banks.is_empty() && matches!(loader, Loader::Authored(_)) {
         return Err(Error::argument(
             "banks need the generated loader, which puts them in place",
         ));
     }
     let mut pager = None;
+    // Where in the pager the routine that reads bank 7 goes.
+    let mut read_direct = None;
     let listing;
     let (source, entry, screen, code_file) = match loader {
         Loader::Authored(source) => (source, None, None, AUTHORED_CODE_FILE),
@@ -143,11 +151,19 @@ pub fn build_with_banks(
             listing = if banks.is_empty() {
                 generated_loader(colours, load_address, entry, screen.is_some(), code_file)
             } else {
-                let length = banked::pager(&plan, 0, entry).bytes.len();
+                let paging = banked::pager(&plan, 0, entry).bytes.len();
+                let length = paging + direct.map_or(0, |_| reader::LENGTH);
                 let origin = load_address
                     .min(DOS_STACK_LIMIT)
                     .saturating_sub(u16::try_from(length).unwrap_or(u16::MAX));
-                let routines = banked::pager(&plan, origin, entry);
+                let mut routines = banked::pager(&plan, origin, entry);
+                if let Some(bank) = direct {
+                    let at = origin.saturating_add(u16::try_from(paging).unwrap_or(u16::MAX));
+                    routines.last = Some(at);
+                    // The file's position is filled in once it is known.
+                    routines.bytes.resize(length, 0);
+                    read_direct = Some((bank, paging, at, entry, border));
+                }
                 let source = banked_loader(
                     colours,
                     origin,
@@ -186,11 +202,7 @@ pub fn build_with_banks(
     }
     let basic = plus3::basic(&program.bytes, autorun).map_err(Error::build)?;
     let code = plus3::code(code, load_address).map_err(Error::build)?;
-    let pager = pager
-        .filter(|(_, bytes)| !bytes.is_empty())
-        .map(|(origin, bytes)| plus3::code(&bytes, origin))
-        .transpose()
-        .map_err(Error::build)?;
+    let mut pager = pager.filter(|(_, bytes)| !bytes.is_empty());
     let bank_files = (plan.extra.iter().chain(&plan.zero).chain(&plan.last))
         .map(|bank| {
             let bytes = plus3::code(bank.bytes, bank.address).map_err(Error::build)?;
@@ -199,6 +211,23 @@ pub fn build_with_banks(
         .collect::<Result<Vec<_>, Error>>()?;
     let screen = screen
         .map(|screen| plus3::code(screen, 16384))
+        .transpose()
+        .map_err(Error::build)?;
+    if let (Some((_, routines)), Some((bank, offset, at, entry, border))) =
+        (&mut pager, read_direct)
+    {
+        let before = [&basic, &code]
+            .into_iter()
+            .chain(&screen)
+            .chain(bank_files.iter().map(|(_, bytes)| bytes))
+            .map(Vec::len)
+            .chain([HEADER + routines.len()]);
+        let position = Position::of(first_sector_after(before))
+            .ok_or_else(|| Error::build("standard +3 disk capacity exceeded"))?;
+        routines.splice(offset.., reader::reader(&bank, position, at, entry, border));
+    }
+    let pager = pager
+        .map(|(origin, bytes)| plus3::code(&bytes, origin))
         .transpose()
         .map_err(Error::build)?;
     let mut files = vec![File {
@@ -222,12 +251,26 @@ pub fn build_with_banks(
         });
     }
     files.extend(bank_files.iter().map(|(name, bytes)| File { name, bytes }));
+    let direct_name = direct.map(|bank| bank_file_name(&bank));
+    if let (Some(bank), Some(name)) = (&direct, &direct_name) {
+        files.push(File {
+            name,
+            bytes: bank.bytes,
+        });
+    }
     Ok(Built {
         bytes: plus3::master(&files).map_err(Error::build)?,
         autorun,
         basic_length: program.bytes.len(),
         entry,
     })
+}
+
+/// The sector after files of these lengths, counting from the start of the
+/// disk. The filesystem starts on track 1 with a directory of two 1K blocks,
+/// and each file takes the next whole blocks.
+fn first_sector_after(lengths: impl Iterator<Item = usize>) -> usize {
+    9 + 2 * (2 + lengths.map(|length| length.div_ceil(1024)).sum::<usize>())
 }
 
 /// The lowest address a generated loader can `CLEAR` beneath and still load
@@ -411,8 +454,6 @@ mod tests {
         }];
         let source = Loader::Authored("  10 STOP\n");
         assert!(build_with_banks(source, &[0xc9], 32768, &seven).is_err());
-        let code = vec![0; 32768];
-        assert!(build_with_banks(generated(None, None), &code, 32768, &seven).is_err());
         let one = [Bank {
             number: 1,
             ..seven[0]
@@ -426,6 +467,41 @@ mod tests {
             code_file: "BANK1.BIN",
         };
         assert!(build_with_banks(clash, &[0xc9], 32768, &one).is_err());
+    }
+
+    /// The routine is told where bank 7's file starts, so the sectors from
+    /// there must hold it.
+    #[test]
+    fn the_disk_reader_is_given_the_sectors_that_hold_bank_7() {
+        let seven: Vec<u8> = (0..16384u32).map(|n| (n * 7 + (n >> 8)) as u8).collect();
+        let full = [0x55; 16384];
+        let bank = |number, bytes| Bank {
+            number,
+            address: 49152,
+            bytes,
+        };
+        let screen = [0; scr::FILE_LEN];
+        let whole = [bank(0, &full[..]), bank(1, &full), bank(7, &seven)];
+        let alone = [bank(7, &seven[..])];
+        let long = vec![0xc9; 40000];
+        for (code, load, banks, screen) in [
+            (&long[..100], 40000, &whole[..], Some(&screen[..])),
+            (&long[..], 25000, &alone[..], None),
+        ] {
+            let built = build_with_banks(generated(None, screen), code, load, banks).unwrap();
+            let disk = format198x_amstrad_cpc_dsk::parse(&built.bytes).unwrap();
+            let sectors: Vec<&[u8]> = (0..40u8)
+                .flat_map(|track| (1..=9u8).map(move |sector| (track, sector)))
+                .map(|(track, sector)| &disk.sector(track, 0, sector).unwrap().data[..])
+                .collect();
+            let image = sectors.concat();
+            let at = |bytes: &[u8]| image.windows(bytes.len()).position(|w| w == bytes);
+            let start = at(&seven).expect("bank 7 is in one piece");
+            assert_eq!(start % 512, 0);
+            let position = Position::of(start / 512).unwrap();
+            let command = [0x46, 0, position.track, 0, position.sector, 2];
+            assert!(at(&command).is_some(), "{position:?}");
+        }
     }
 
     #[test]

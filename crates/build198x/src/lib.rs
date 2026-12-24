@@ -37,6 +37,7 @@ pub mod d64;
 pub mod dfs;
 pub mod format;
 pub mod plus3;
+mod plus3_reader;
 pub mod spectrum_banks;
 pub mod tape;
 pub mod tiles;
