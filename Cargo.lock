@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "build198x"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "build198x-image-lint",
  "format198x-acorn-bbc-micro-bas",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "build198x-adf"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "format198x-commodore-amiga-adf",
  "sha2",
@@ -70,14 +70,14 @@ dependencies = [
 
 [[package]]
 name = "build198x-image-lint"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "mediaspec198x",
 ]
 
 [[package]]
 name = "build198x-web"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "build198x",
  "build198x-image-lint",
