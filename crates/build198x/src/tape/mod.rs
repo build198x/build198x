@@ -6,8 +6,14 @@
 
 pub mod acorn_bbc_micro;
 pub mod amstrad_cpc;
+pub mod commodore_c64;
 pub mod sinclair_zx_spectrum;
 
 /// The machine ids `build198x tape --machine` accepts, as `mediaspec198x`
 /// and `build198x basic` spell them.
-pub const MACHINES: &[&str] = &["acorn-bbc-micro", "amstrad-cpc", "sinclair-zx-spectrum"];
+pub const MACHINES: &[&str] = &[
+    "acorn-bbc-micro",
+    "amstrad-cpc",
+    "commodore-c64",
+    "sinclair-zx-spectrum",
+];

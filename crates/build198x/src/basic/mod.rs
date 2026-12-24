@@ -14,7 +14,8 @@
 
 pub mod lint;
 
-use crate::tape::amstrad_cpc;
+use crate::c64::Program;
+use crate::tape::{amstrad_cpc, commodore_c64};
 use format198x_acorn_uef::{Uef, cassette::CassetteFile};
 pub use format198x_amstrad_cpc_bas::Basic as CpcBasic;
 use format198x_amstrad_cpc_cassette as cpc_tape;
@@ -383,6 +384,22 @@ pub fn tape_name(name: &str) -> String {
         .take(10)
         .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
         .collect()
+}
+
+/// Build a C64 listing as a tape instead of a `.prg`: the file `SAVE"NAME"`
+/// would write, which SHIFT and RUN/STOP load and start. `name` goes through
+/// [`commodore_c64::tape_name`].
+///
+/// # Errors
+/// As [`build`], and refuses a program too long for BASIC's memory.
+pub fn build_c64_tape(source: &str, name: &str) -> Result<Built, Error> {
+    let prg = build(Machine::CommodoreC64, source, name, false)?;
+    let name = commodore_c64::tape_name(name);
+    let tape = commodore_c64::build(&Program::Basic(source), &name)?;
+    Ok(Built {
+        bytes: tape.bytes,
+        ..prg
+    })
 }
 
 /// A name the BBC Micro can load by: [`tape_name`]'s characters, with `_` for

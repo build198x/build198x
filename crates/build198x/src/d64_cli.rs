@@ -51,6 +51,29 @@ pub(super) fn command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Whether `--load-address` was given exactly when the file needs it.
+pub(super) fn check_load_address(path: &str, load: Option<u16>) -> Result<(), &'static str> {
+    let is_prg = (Path::new(path).extension()).is_some_and(|e| e.eq_ignore_ascii_case("prg"));
+    match (is_prg, load) {
+        (true, Some(_)) => Err("a .prg holds its own load address; leave out --load-address"),
+        (false, None) => Err("--code needs --load-address unless the file is a .prg"),
+        _ => Ok(()),
+    }
+}
+
+/// Where a program loads, and its bytes without that address.
+pub(super) fn split_load_address<'a>(
+    path: &str,
+    payload: &'a [u8],
+    load: Option<u16>,
+) -> Result<(u16, &'a [u8]), (String, u8)> {
+    match (load, payload) {
+        (Some(load), code) => Ok((load, code)),
+        (None, [low, high, code @ ..]) => Ok((u16::from_le_bytes([*low, *high]), code)),
+        _ => Err((format!("{path} is too short to be a .prg"), exit::INPUT)),
+    }
+}
+
 fn run(args: &[String]) -> Result<String, (String, u8)> {
     let usage = |message: String| (message, exit::USAGE);
     let (format, args) = adf_take_format(args).map_err(usage)?;
@@ -93,19 +116,8 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let entry = address("--entry", entry)?;
     let source = match (code, basic) {
         (Some(path), None) => {
-            let is_prg =
-                (Path::new(path).extension()).is_some_and(|e| e.eq_ignore_ascii_case("prg"));
-            match (is_prg, load) {
-                (true, Some(_)) => {
-                    let message = "a .prg holds its own load address; leave out --load-address";
-                    return Err(usage(message.to_owned()));
-                }
-                (false, None) => {
-                    let message = "--code needs --load-address unless the file is a .prg";
-                    return Err(usage(message.to_owned()));
-                }
-                _ => path,
-            }
+            check_load_address(path, load).map_err(|m| usage(m.to_owned()))?;
+            path
         }
         (None, Some(path)) => {
             if load.is_some() || entry.is_some() {
@@ -135,11 +147,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let screen = picture.as_deref().map(|data| Screen { data, border });
     let listing;
     let program = if code.is_some() {
-        let (load_address, code) = match (load, payload.as_slice()) {
-            (Some(load), code) => (load, code),
-            (None, [low, high, code @ ..]) => (u16::from_le_bytes([*low, *high]), code),
-            _ => return Err((format!("{source} is too short to be a .prg"), exit::INPUT)),
-        };
+        let (load_address, code) = split_load_address(source, &payload, load)?;
         Program::Code {
             code,
             load_address,

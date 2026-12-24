@@ -3757,6 +3757,7 @@ usage:
 
 machines:
   sinclair-zx-spectrum   a .tap of BASIC loader, SCREEN$ and CODE
+  commodore-c64          a .tap that SHIFT and RUN/STOP load and start
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it.
                          With --screen, it shows the screen first
   acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
@@ -3767,6 +3768,13 @@ screen and the CODE, and calls the entry. --basic replaces it with your own
 listing, used as written; the loader options below then do not apply.
 
 On the CPC the program must lie within 64-45311, the RAM the firmware frees.
+
+On the C64 --code can be a .prg, which holds its own load address; leave out
+--load-address. The program must lie within 2049-40959 ($0801-$9FFF) or
+49152-53247 ($C000-$CFFF). If it loads at 2049 and starts with its own BASIC
+line, that starts it; any other gets a small loader. There is no loading
+screen, because the C64 blanks the picture while it reads a tape. For a BASIC
+listing, use `build198x basic` with -o <out.tap>.
 
 On the BBC Micro it must lie within 3584-31743 (&0E00-&7BFF), between the
 system's workspace and the MODE 7 screen, or below the loading screen. For a BASIC listing, use
@@ -3865,6 +3873,39 @@ fn tape_command(args: &[String]) -> ExitCode {
             return fail(&format!("{} given twice", args[i - 1]), exit::USAGE);
         }
         i += 1;
+    }
+    if machine == Some("commodore-c64") {
+        let others = [
+            ("--screen", screen),
+            ("--basic", basic),
+            ("--model", model),
+            ("--code-name", code_name),
+            ("--screen-name", screen_name),
+            ("--border", border),
+            ("--paper", paper),
+            ("--ink", ink),
+            ("--speed", speed),
+            ("--screen-mode", screen_mode),
+            ("--palette", palette),
+        ];
+        return match others.iter().find(|(_, given)| given.is_some()) {
+            Some(("--screen", _)) => fail(
+                "a C64 tape can't show a loading screen: the machine blanks the picture while it reads a tape",
+                exit::USAGE,
+            ),
+            Some(("--basic", _)) => fail(
+                "for a C64 listing, use `build198x basic` with -o <out.tap>",
+                exit::USAGE,
+            ),
+            Some((flag, _)) => fail(&format!("{flag} is not for the C64"), exit::USAGE),
+            None => match c64_tape(code, load, entry, output, name, force, fmt) {
+                Ok(report) => {
+                    println!("{report}");
+                    ExitCode::SUCCESS
+                }
+                Err((message, code)) => fail(&message, code),
+            },
+        };
     }
     let (Some(machine), Some(code), Some(load), Some(output)) = (machine, code, load, output)
     else {
@@ -4140,6 +4181,75 @@ fn bbc_screen_options<'a>(
     Ok(Some((path, mode, palette)))
 }
 
+/// The C64 half of `tape`: a `.tap` that SHIFT and RUN/STOP load and start.
+fn c64_tape(
+    code: Option<&str>,
+    load: Option<&str>,
+    entry: Option<&str>,
+    output: Option<&str>,
+    name: Option<&str>,
+    force: bool,
+    fmt: AdfFormat,
+) -> Result<String, (String, u8)> {
+    use build198x::tape::commodore_c64::{build, tape_name};
+    let usage = |message: String| (message, exit::USAGE);
+    let (Some(path), Some(output)) = (code, output) else {
+        return Err(usage(format!(
+            "--machine, --code and -o are required\n\n{TAPE_USAGE}"
+        )));
+    };
+    let address = |flag: &str, value: Option<&str>| {
+        (value.map(str::parse::<u16>).transpose())
+            .map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
+    };
+    let load = address("--load-address", load)?;
+    let entry = address("--entry", entry)?;
+    d64_cli::check_load_address(path, load).map_err(|m| usage(m.to_owned()))?;
+    let out = Path::new(output);
+    check_master_output(out, "tap", &[path], force)
+        .map_err(|(message, code)| (message.to_owned(), code))?;
+    let payload =
+        std::fs::read(path).map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))?;
+    let (load_address, code) = d64_cli::split_load_address(path, &payload, load)?;
+    let program = build198x::c64::Program::Code {
+        code,
+        load_address,
+        entry,
+    };
+    // A name taken from the file is made to fit; one asked for is not.
+    let stem = (out.file_stem()).map_or_else(String::new, |s| tape_name(&s.to_string_lossy()));
+    let built = build(&program, name.unwrap_or(&stem))
+        .map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    write_atomic(out, &built.bytes).map_err(|e| (e.to_string(), exit::OUTPUT))?;
+    let files = built.files.iter();
+    Ok(if fmt == AdfFormat::Json {
+        let files: Vec<_> = files
+            .map(|(name, load, length)| {
+                format!(
+                    "{{\"name\":\"{}\",\"load_address\":{load},\"length\":{length}}}",
+                    json_escape(name)
+                )
+            })
+            .collect();
+        format!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"commodore-c64\",\"format\":\"commodore-c64-tap\",\"bytes\":{},\"files\":[{}]}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            built.bytes.len(),
+            files.join(",")
+        )
+    } else {
+        let files: Vec<_> = files
+            .map(|(name, load, length)| format!("\"{name}\" {length} bytes at {load}"))
+            .collect();
+        format!(
+            "{output}: {} bytes; start it with SHIFT and RUN/STOP; {}",
+            built.bytes.len(),
+            files.join(", ")
+        )
+    })
+}
+
 /// An Amstrad CPC loading screen as the command line gives it.
 struct CpcScreen<'a> {
     path: &'a str,
@@ -4402,7 +4512,7 @@ fn bbc_tape(
 /// `build198x basic <in.bas> --machine <id> -o <out> [--name <name>]
 /// [--no-autorun] [--dialect <version>] [--ascii] [--format text|json]` —
 /// tokenise a listing and write the file its machine loads (`.tap` for the
-/// Spectrum, `.prg` for the C64, `.uef` for the BBC Micro, `.cdt` for the CPC).
+/// Spectrum, `.prg` or `.tap` for the C64, `.uef` for the BBC Micro, `.cdt` for the CPC).
 ///
 /// The output is written atomically but without a clobber check: a Makefile
 /// rebuilds its outputs in place. Nothing is written when the listing fails
@@ -4503,12 +4613,19 @@ fn basic_command(args: &[String]) -> ExitCode {
         ));
     };
     let out = Path::new(out_path);
-    let extension_matches = out
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case(machine.extension()));
-    if !extension_matches {
+    let has_extension = |extension| {
+        out.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    };
+    let c64_tape = machine == build198x::basic::Machine::CommodoreC64 && has_extension("tap");
+    if !c64_tape && !has_extension(machine.extension()) {
+        let or_tape = if machine == build198x::basic::Machine::CommodoreC64 {
+            " or .tap"
+        } else {
+            ""
+        };
         return basic_arg_error(&format!(
-            "{out_path}: {} builds a .{} file",
+            "{out_path}: {} builds a .{}{or_tape} file",
             machine.id(),
             machine.extension()
         ));
@@ -4558,6 +4675,7 @@ fn basic_command(args: &[String]) -> ExitCode {
 
     let built = match ascii {
         Some(basic) => build198x::basic::build_ascii(basic, &source, &name),
+        None if c64_tape => build198x::basic::build_c64_tape(&source, &name),
         None => build198x::basic::build(machine, &source, &name, autorun),
     };
     let built = match built {
@@ -4883,11 +5001,12 @@ fn basic_usage() -> String {
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
          \x20                        acorn-bbc-micro | amstrad-cpc (required)\n\
          \x20 -o, --output <path>    the file to write (required): .tap for the\n\
-         \x20                        Spectrum, .prg for the C64 (a PRG at $0801),\n\
+         \x20                        Spectrum, .prg for the C64 (a PRG at $0801), or\n\
+         \x20                        .tap for a C64 tape,\n\
          \x20                        .uef for the BBC Micro, .cdt for the CPC\n\
          \x20 --name <name>          tape header name (default: the -o file stem),\n\
-         \x20                        cut to 10 characters, or 16 on the CPC; the\n\
-         \x20                        C64 has none\n\
+         \x20                        cut to 10 characters, or 16 on the CPC and\n\
+         \x20                        C64; a .prg has none\n\
          \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default), which every\n\
          \x20                        model runs, or 1.1 for the 664 and 6128\n\
          \x20 --ascii                write the listing as plain text, as\n\
