@@ -186,6 +186,15 @@ fn a_disk_fills_the_banks_it_is_given_and_never_overwrites_their_files() {
     );
     let report = String::from_utf8(ok.stdout).expect("UTF-8");
     assert!(report.contains("; bank 3: 3 bytes at 50000"), "{report}");
+    let both = run(
+        "both.dsk",
+        &["--bank", "0=music.dsk", "--bank", "7=code.bin"],
+    );
+    assert!(
+        both.status.success(),
+        "{}",
+        String::from_utf8_lossy(&both.stderr)
+    );
     let alias = run("music.dsk", &["--bank", "3=music.dsk", "--force"]);
     assert!(!alias.status.success());
     let kept = std::fs::read(fixture.0.join("music.dsk")).expect("music");

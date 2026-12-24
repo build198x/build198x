@@ -361,13 +361,12 @@ because the +3's disk system keeps its own data there, past the second screen.
 If bank 7's file goes past 56063, then:
 
 - the program starts with interrupts off, and can't use the disk system
-- the same addresses must be free in bank 0, where the file waits until every
-  other one has loaded
 - the ROM's interrupt routine lowers the byte at 58880 (`$E600`) in bank 7
   whenever it isn't zero, so use your own or leave that byte alone
 
-[#222](https://github.com/build198x/build198x/issues/222) covers filling both
-banks from a disk.
+You can fill banks 0 and 7 at the same addresses. Bank 7's file is then the last
+on the disk, has no +3DOS header, and is read straight from the disk controller.
+If a sector can't be read, the border turns red and the loader keeps trying.
 
 `--basic` puts your own listing on the disk instead:
 

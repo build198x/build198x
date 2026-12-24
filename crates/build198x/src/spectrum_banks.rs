@@ -113,25 +113,18 @@ pub(crate) fn plan<'a>(banks: &[Bank<'a>], code: (u32, u32)) -> Result<Plan<'a>,
     Ok(plan)
 }
 
-impl Plan<'_> {
-    /// On a disk, a bank 7 that goes in last waits in bank 0 until then, so
-    /// nothing else may be there.
-    pub(crate) fn check_disk(&self, code: (u32, u32)) -> Result<(), Error> {
-        let Some(last) = self.last else {
-            return Ok(());
-        };
+impl<'a> Plan<'a> {
+    /// On a disk, a bank 7 that goes in last waits in bank 0 until then. If
+    /// the CODE or bank 0's own block is in the way, take it out of the plan:
+    /// it has to be read straight into place.
+    pub(crate) fn take_unplaceable(&mut self, code: (u32, u32)) -> Option<Bank<'a>> {
+        let last = self.last?;
         let zero = self.zero.map(|zero| (zero.start(), zero.end()));
-        for (what, range) in [("the CODE", Some(code)), ("bank 0's block", zero)] {
-            if range.is_some_and(|(start, end)| start < last.end() && last.start() < end) {
-                return Err(Error::build(format!(
-                    "from a disk, bank 7's block waits in bank 0 at {}–{} until the last moment, and {what} is there too; move one of them, or end bank 7's block by {}",
-                    last.start(),
-                    last.end() - 1,
-                    WORKSPACE - 1
-                )));
-            }
-        }
-        Ok(())
+        let blocked = [Some(code), zero]
+            .into_iter()
+            .flatten()
+            .any(|(start, end)| start < last.end() && last.start() < end);
+        if blocked { self.last.take() } else { None }
     }
 }
 
@@ -309,15 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn a_disk_needs_room_in_bank_0_for_bank_7() {
+    fn bank_7_is_read_into_place_when_bank_0_is_in_use() {
         let full = [0; 16384];
-        let check = |banks: &[Bank<'_>], code| plan(banks, code).unwrap().check_disk(code);
-        assert!(check(&[bank(7, 49152, &full)], CODE).is_ok());
-        assert!(check(&[bank(7, 49152, &full)], (32768, 49153)).is_err());
-        assert!(check(&[bank(7, 49152, &full), bank(0, 60000, &[1])], CODE).is_err());
-        assert!(check(&[bank(7, 60000, &[1])], (32768, 60000)).is_ok());
+        let blocked = |banks: &[Bank<'_>], code| {
+            let mut plan = plan(banks, code).unwrap();
+            let taken = plan.take_unplaceable(code).is_some();
+            assert!(!(taken && plan.last.is_some()));
+            taken
+        };
+        assert!(!blocked(&[bank(7, 49152, &full)], CODE));
+        assert!(blocked(&[bank(7, 49152, &full)], (32768, 49153)));
+        assert!(blocked(
+            &[bank(7, 49152, &full), bank(0, 60000, &[1])],
+            CODE
+        ));
+        assert!(!blocked(&[bank(7, 60000, &[1])], (32768, 60000)));
         assert!(
-            check(&[bank(7, 49152, &full[..6912])], (32768, 65536)).is_ok(),
+            !blocked(&[bank(7, 49152, &full[..6912])], (32768, 65536)),
             "the second screen alone can go in early"
         );
     }
