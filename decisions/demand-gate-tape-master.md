@@ -200,7 +200,12 @@ What has been run:
   in Emu198x.
 - **24K:** only a BASIC program, given to Emu198x as a `.prg`.
 
-None has been run on a real VIC-20. Emu198x has no VIC-20 tape or disk drive.
+- **Tape and disk, in Emu198x** (24 December 2026, once it had a VIC-20 tape deck
+  and drive): programs filling the memory arrived with every byte correct with
+  no RAM added, 3K, 8K and 16K. That includes the 3K and 16K disks MAME couldn't
+  load, and the 3K block MAME got wrong.
+
+None has been run on a real VIC-20.
 
 Out until a game needs them: 16K and bank-switched cartridges, and programs that
 use the 3K and 8K areas together.
