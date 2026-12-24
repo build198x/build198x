@@ -40,7 +40,37 @@ Programs filling 24012 to 65535 with a screen, and 23993 to 65535 without one,
 started through the +3's menu with every byte correct in Emu198x and MAME 0.289.
 Neither has been tried on a real +3.
 
+## The extra memory banks (2026-12-24)
+
+`--bank` puts files in the 128K's other RAM banks, here and on tape
+(build198x/build198x#219). The owner asked for bank 7 to be included, and for
+the design to follow what the machine does.
+
+**What the machine does**, traced in MAME 0.289 and read from the ROMs:
+
+- +3 BASIC loads every file into bank 0, whatever is paged in. So each one goes
+  there first, and a short routine moves it.
+- +3DOS keeps 4K of cache in bank 1. Before bank 1 is filled, the loader calls
+  `DOS SET 1346` to turn the cache off.
+- +3DOS keeps its workspace in bank 7, above the second screen, and needs that
+  bank for every call. While loading files it touched nothing below &DB00.
+- The +2A and +3's interrupt routine counts the disk motor down in bank 7, at
+  &E600.
+
+**So a bank 7 that goes past the second screen is moved last**, with interrupts
+off and the motor stopped, and the program starts that way. Until then it waits
+in bank 0, which must be free at those addresses.
+
+**Commercial games made the same choice.** *Chase H.Q.*, *Midnight Resistance*
+and *Total Recall* fill most or all of bank 7 and read the disk with their own
+code. *Starglider 2* and *Hero Quest* use +3DOS and leave it bank 7. Filling
+banks 0 and 7 together needs code like the first three's
+(build198x/build198x#222).
+
+Every byte arrived in Emu198x and MAME from a disk that filled banks 1, 3, 4, 6
+and 7, and from one that filled banks 0, 1, 3, 4 and 6 and the second screen.
+
 ## Out of scope
 
-Programs in the 128K's other banks, for now. Other geometries, boot-sector code,
+Filling banks 0 and 7 together, for now. Other geometries, boot-sector code,
 EDSK writing, disk editing and general-purpose mastering remain outside.

@@ -164,3 +164,32 @@ fn loader_options_are_refused_when_wrong_or_with_an_authored_loader() {
         assert_eq!(kept, b"keep", "{args:?}");
     }
 }
+
+#[test]
+fn a_disk_fills_the_banks_it_is_given_and_never_overwrites_their_files() {
+    let fixture = Fixture::new("banks");
+    std::fs::write(fixture.0.join("music.dsk"), [1, 2, 3]).expect("music");
+    let run = |output: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_build198x"))
+            .current_dir(&fixture.0)
+            .args(["plus3", "--code", "code.bin", "--load-address", "32768"])
+            .args(["-o", output])
+            .args(extra)
+            .output()
+            .expect("run CLI")
+    };
+    let ok = run("out.dsk", &["--bank", "3=music.dsk@50000"]);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let report = String::from_utf8(ok.stdout).expect("UTF-8");
+    assert!(report.contains("; bank 3: 3 bytes at 50000"), "{report}");
+    let alias = run("music.dsk", &["--bank", "3=music.dsk", "--force"]);
+    assert!(!alias.status.success());
+    let kept = std::fs::read(fixture.0.join("music.dsk")).expect("music");
+    assert_eq!(kept, [1, 2, 3]);
+    let authored = fixture.run(&["--bank", "3=music.dsk"]);
+    assert_eq!(authored.status.code(), Some(2));
+}

@@ -9,6 +9,7 @@
 //! `CLEAR` and `USR` are its author's to get right.
 
 use crate::basic::{self, Error, Machine, lint};
+use crate::spectrum_banks::{self as banked, BANK_START, Bank};
 use format198x_sinclair_zx_spectrum_scr as scr;
 use format198x_sinclair_zx_spectrum_tap::{Header, HeaderKind, TapBlock, encode};
 
@@ -32,6 +33,12 @@ const SILENT_OUTPUT: u8 = 0x6f;
 /// Low byte of `$09F4`, PRINT-OUT: the screen channel's own output routine,
 /// restored before the program runs so ROM printing works for it.
 const PRINT_OUT: u8 = 0xf4;
+
+/// The 128K's paging port, `$7FFD`.
+const PAGING_PORT: u16 = 32765;
+
+/// The system variable that holds the last value sent to [`PAGING_PORT`].
+const BANKM: u16 = 23388;
 
 /// Bytes the generated loader needs between the end of its own program and
 /// the CODE. `CLEAR` puts the machine stack just below the CODE; each `LOAD`
@@ -146,6 +153,17 @@ pub struct Built {
 /// loader to `CLEAR` beneath it (or, for an authored loader, inside the
 /// loader itself), and a loader that fails lint or tokenising.
 pub fn build(options: &Options<'_>) -> Result<Built, Error> {
+    build_with_banks(options, &[])
+}
+
+/// Compose a tape that also fills some of the 128K's extra RAM banks. The
+/// program starts with bank 0 paged in, and with interrupts off if a block
+/// [takes over](Bank::takes_over) bank 7.
+///
+/// # Errors
+/// As [`build`]. Also refuses banks with the 16K model or an authored loader,
+/// and blocks that don't fit their bank or that overlap.
+pub fn build_with_banks(options: &Options<'_>, banks: &[Bank<'_>]) -> Result<Built, Error> {
     let card;
     let (screen, test_card) = match options.screen {
         Some(bytes) => (bytes, false),
@@ -175,16 +193,32 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         return Err(Error::build(format!(
             "{length} bytes of CODE at {load} end at {}, past the {} Spectrum's last RAM address {}",
             end - 1,
-            options.model.id().to_uppercase(),
+            if banks.is_empty() {
+                options.model.id().to_uppercase()
+            } else {
+                "128K".to_owned()
+            },
             options.model.ram_end() - 1
         )));
     }
+    if !banks.is_empty() {
+        if options.model == Model::K16 {
+            return Err(Error::argument("a 16K Spectrum has no extra RAM banks"));
+        }
+        if matches!(options.loader, Loader::Authored(_)) {
+            return Err(Error::argument(
+                "banks need the generated loader, which pages them in",
+            ));
+        }
+    }
+    let plan = banked::plan(banks, (load, end))?;
     let code_length = u16::try_from(length).map_err(|_| {
         Error::build(format!(
             "{length} bytes of CODE is more than a tape block holds"
         ))
     })?;
 
+    let mut starter = None;
     let (loader_source, clear, entry) = match options.loader {
         Loader::Generated {
             border,
@@ -207,11 +241,29 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
             let clear = options.load_address.checked_sub(1).ok_or_else(|| {
                 Error::argument("the CODE cannot load at address 0, which is ROM")
             })?;
-            (
-                generated_loader(border, paper, ink, clear, entry),
-                Some(clear),
-                Some(entry),
-            )
+            // BASIC and its stack stay below the banks, and a starter goes
+            // between them and whatever loads next above.
+            let mut clear = clear;
+            if !banks.is_empty() {
+                clear = clear.min(BANK_START - 1);
+            }
+            let mut call = entry;
+            if let Some(last) = &plan.last {
+                let code = banked::tape_starter(last, entry);
+                clear = clear.saturating_sub(u16::try_from(code.len()).unwrap_or(u16::MAX));
+                call = clear + 1;
+                starter = Some((call, code));
+            }
+            let source = if banks.is_empty() {
+                generated_loader(border, paper, ink, clear, entry)
+            } else {
+                let paged: Vec<u8> = (plan.extra.iter().chain(&plan.last))
+                    .map(|bank| bank.number)
+                    .collect();
+                let unpaged = 1 + usize::from(plan.zero.is_some()) + usize::from(starter.is_some());
+                banked_loader([border, paper, ink], clear, &paged, unpaged, call)
+            };
+            (source, Some(clear), Some(entry))
         }
         Loader::Authored(source) => (source.to_owned(), None, None),
     };
@@ -234,7 +286,11 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         .ok_or_else(|| Error::input(0, "the BASIC loader does not run itself"))?;
 
     let floor = match options.loader {
-        Loader::Generated { .. } => minimum_load_address(loader.program_length),
+        Loader::Generated { .. } => minimum_load_address(loader.program_length).saturating_add(
+            starter
+                .as_ref()
+                .map_or(0, |(_, code)| u32::try_from(code.len()).unwrap_or(u32::MAX)),
+        ),
         Loader::Authored(_) => {
             PROG.saturating_add(u32::try_from(loader.program_length).unwrap_or(u32::MAX))
         }
@@ -249,8 +305,7 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         )));
     }
 
-    let mut bytes = loader.bytes;
-    let blocks = encode(&[
+    let mut blocks = vec![
         Header::new(
             HeaderKind::Code,
             &basic::tape_name(options.screen_name),
@@ -260,17 +315,39 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
         )
         .block(),
         TapBlock::data(screen.to_vec()),
-        Header::new(
-            HeaderKind::Code,
-            &basic::tape_name(options.code_name),
-            code_length,
-            options.load_address,
-            32768,
-        )
-        .block(),
-        TapBlock::data(options.code.to_vec()),
-    ])
-    .map_err(|e| Error::build(e.to_string()))?;
+    ];
+    let mut place = |name: &str, address: u16, length: u16, data: &[u8]| {
+        let name = basic::tape_name(name);
+        blocks.push(Header::new(HeaderKind::Code, &name, length, address, 32768).block());
+        blocks.push(TapBlock::data(data.to_vec()));
+    };
+    let mut place_bank = |bank: &Bank<'_>| {
+        // The plan keeps every block within its 16K bank.
+        let length = u16::try_from(bank.bytes.len()).unwrap_or(u16::MAX);
+        place(
+            &format!("bank{}", bank.number),
+            bank.address,
+            length,
+            bank.bytes,
+        );
+    };
+    plan.extra
+        .iter()
+        .chain(&plan.last)
+        .chain(&plan.zero)
+        .for_each(&mut place_bank);
+    if let Some((address, code)) = &starter {
+        let length = u16::try_from(code.len()).unwrap_or(u16::MAX);
+        place("start", *address, length, code);
+    }
+    place(
+        options.code_name,
+        options.load_address,
+        code_length,
+        options.code,
+    );
+    let blocks = encode(&blocks).map_err(|e| Error::build(e.to_string()))?;
+    let mut bytes = loader.bytes;
     bytes.extend(blocks);
 
     Ok(Built {
@@ -304,6 +381,47 @@ pub fn generated_loader(border: u8, paper: u8, ink: u8, clear: u16, entry: u16) 
          40 LOAD \"\"CODE \n  \
          50 POKE {S_CHANNEL_OUTPUT},{PRINT_OUT}: RANDOMIZE USR {entry}\n"
     )
+}
+
+/// The standard loader for a tape with banks: page in and load each of
+/// `paged`, then page bank 0 back and load the `unpaged` blocks. `BANKM` is
+/// kept in step, because the ROM pages from it.
+fn banked_loader(
+    [border, paper, ink]: [u8; 3],
+    clear: u16,
+    paged: &[u8],
+    unpaged: usize,
+    call: u16,
+) -> String {
+    let page = |bank: u8| {
+        let value = 16 + bank;
+        format!("POKE {BANKM},{value}: OUT {PAGING_PORT},{value}")
+    };
+    let mut lines = vec![
+        format!("BORDER {border}: PAPER {paper}: INK {ink}: CLEAR {clear}"),
+        "LOAD \"\"SCREEN$ ".to_owned(),
+        format!("POKE {S_CHANNEL_OUTPUT},{SILENT_OUTPUT}"),
+    ];
+    for bank in paged {
+        lines.push(page(*bank));
+        lines.push("LOAD \"\"CODE ".to_owned());
+    }
+    if !paged.is_empty() {
+        lines.push(page(0));
+    }
+    lines.extend(std::iter::repeat_n("LOAD \"\"CODE ".to_owned(), unpaged));
+    lines.push(format!(
+        "POKE {S_CHANNEL_OUTPUT},{PRINT_OUT}: RANDOMIZE USR {call}"
+    ));
+    basic_lines(&lines)
+}
+
+/// Number a listing's lines in tens, as `LIST` shows them.
+pub(crate) fn basic_lines(lines: &[String]) -> String {
+    (1..)
+        .zip(lines)
+        .map(|(number, line)| format!("{:>4} {line}\n", number * 10))
+        .collect()
 }
 
 /// A built-in SCREEN$ for tapes whose art does not exist yet: eight colour
@@ -524,6 +642,75 @@ mod tests {
                 .message
                 .contains("load it at 24040 or above")
         );
+    }
+
+    #[test]
+    fn a_tape_with_banks_pages_each_one_in_and_starts_from_bank_0() {
+        let full = [0; 16384];
+        let bank = |number| Bank {
+            number,
+            address: BANK_START,
+            bytes: &full,
+        };
+        let code = [0xc9];
+        let built = build_with_banks(&options(&code), &[bank(3), bank(1)]).unwrap();
+        assert_eq!(
+            built.loader_source,
+            "  10 BORDER 0: PAPER 0: INK 0: CLEAR 32767\n  \
+             20 LOAD \"\"SCREEN$ \n  \
+             30 POKE 23739,111\n  \
+             40 POKE 23388,17: OUT 32765,17\n  \
+             50 LOAD \"\"CODE \n  \
+             60 POKE 23388,19: OUT 32765,19\n  \
+             70 LOAD \"\"CODE \n  \
+             80 POKE 23388,16: OUT 32765,16\n  \
+             90 LOAD \"\"CODE \n \
+             100 POKE 23739,244: RANDOMIZE USR 32768\n"
+        );
+        let blocks = decode(&built.bytes).unwrap();
+        let names: Vec<String> = (blocks.iter().step_by(2))
+            .map(|block| Header::from_payload(&block.data).unwrap().name)
+            .collect();
+        assert_eq!(names, ["game", "screen", "bank1", "bank3", "game"]);
+    }
+
+    #[test]
+    fn a_full_bank_7_gets_a_starter_below_the_code() {
+        let full = [0x55; 16384];
+        let seven = Bank {
+            number: 7,
+            address: BANK_START,
+            bytes: &full,
+        };
+        let code = [0xc9];
+        let built = build_with_banks(&options(&code), &[seven]).unwrap();
+        let blocks = decode(&built.bytes).unwrap();
+        let starter = Header::from_payload(&blocks[6].data).unwrap();
+        assert_eq!(starter.name, "start");
+        assert_eq!(starter.param1 + starter.length, 32768);
+        assert_eq!(built.clear, Some(starter.param1 - 1));
+        let call = format!("RANDOMIZE USR {}\n", starter.param1);
+        assert!(built.loader_source.ends_with(&call));
+        assert_eq!(built.entry, Some(32768));
+    }
+
+    #[test]
+    fn code_above_the_banks_keeps_basic_below_them() {
+        let mut o = options(&[0xc9]);
+        o.load_address = 60000;
+        let one = Bank {
+            number: 1,
+            address: BANK_START,
+            bytes: &[1],
+        };
+        assert_eq!(build_with_banks(&o, &[one]).unwrap().clear, Some(49151));
+        assert_eq!(build(&o).unwrap().clear, Some(59999));
+        o.model = Model::K16;
+        o.load_address = 32000;
+        assert!(build_with_banks(&o, &[one]).is_err());
+        o.model = Model::K48;
+        o.loader = Loader::Authored("  10 STOP\n");
+        assert!(build_with_banks(&o, &[one]).is_err());
     }
 
     #[test]

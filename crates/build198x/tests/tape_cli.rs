@@ -147,7 +147,7 @@ fn usage_errors_exit_2_and_write_nothing() {
         vec!["--basic", "loader.bas", "--entry", "32768"],
         vec!["--basic", "loader.bas", "--border", "1"],
         vec!["--border", "8"],
-        vec!["--model", "128k"],
+        vec!["--model", "64k"],
         vec!["--load-address", "1"],
     ] {
         assert_eq!(f.master(&extra).status.code(), Some(2), "{extra:?}");
@@ -589,5 +589,41 @@ fn a_refused_c64_tape_leaves_the_old_one_alone() {
         );
         assert!(stderr(&out).contains(says), "{args:?}: {}", stderr(&out));
         assert_eq!(f.read("out.tap"), b"keep", "{args:?}");
+    }
+}
+
+#[test]
+fn a_128k_tape_fills_the_banks_it_is_given() {
+    let f = Fixture::new("banks");
+    std::fs::write(f.0.join("music.bin"), [1, 2, 3]).expect("music");
+    let ok = f.master(&[
+        "--model",
+        "128k",
+        "--bank",
+        "1=music.bin",
+        "--bank",
+        "7=music.bin@60000",
+        "--format",
+        "json",
+    ]);
+    assert!(ok.status.success(), "{}", stderr(&ok));
+    let report = String::from_utf8(ok.stdout).expect("UTF-8");
+    assert!(report.contains("\"model\":\"128k\""), "{report}");
+    assert!(
+        report.contains(
+            "\"banks\":[{\"bank\":1,\"load_address\":49152,\"length\":3},{\"bank\":7,\"load_address\":60000,\"length\":3}]"
+        ),
+        "{report}"
+    );
+    for extra in [
+        vec!["--bank", "1=music.bin"],
+        vec!["--model", "128k", "--bank", "music.bin"],
+        vec!["--model", "128k", "--bank", "1="],
+        vec!["--model", "128k", "--bank", "2=music.bin"],
+        vec!["--model", "128k", "--bank", "1=music.bin@65536"],
+        vec!["--model", "128k", "--bank"],
+    ] {
+        let refused = f.master(&[&["--force"], extra.as_slice()].concat());
+        assert_eq!(refused.status.code(), Some(2), "{extra:?}");
     }
 }
