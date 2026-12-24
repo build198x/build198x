@@ -41,6 +41,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
 
+**`plus3`** — masters a Spectrum +3 disk whose machine-code program the **Loader** menu option starts, with an optional loading screen. See [Standard Spectrum +3 disks](#standard-spectrum-3-disks).
+
 **`d64`** — masters a C64 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks).
 
 **`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on. See [C64 cartridges](#c64-cartridges).
@@ -324,19 +326,32 @@ explicitly rather than treating petcat as the reference.
 ## Standard Spectrum +3 disks
 
 ```sh
-build198x plus3 --basic loader.bas --code diagnostic.bin --load-address 32768 -o diagnostic.dsk --format json
+build198x plus3 --code game.bin --load-address 32768 -o game.dsk
+build198x plus3 --code game.bin --load-address 32768 --screen title.scr -o game.dsk
 ```
 
-This masters a fresh single-sided 40-track, 180 KiB +3DOS disk in a standard
-CPCEMU DSK container (194,816 bytes including headers). `DISK` contains the
-linted, tokenised BASIC listing and autoruns its first stored line. `DIAG.BIN`
-contains CODE at the explicit address. The authored loader must load that name
-and call the right entry address; the command does not infer or rewrite BASIC.
+This makes a disk that starts the program on a Spectrum +3. Put it in drive A,
+switch on and choose **Loader** from the menu.
 
-Select **Loader** on a cold-booted +3 with this disk in drive A. The route uses
-normal ROM file loading; it does not execute custom boot-sector code. Existing
-output needs `--force`; invalid input leaves it intact. Other geometries,
-EDSK writing, writeback and general CP/M editing are outside this command.
+The tool writes the BASIC loader. It sets the colours, shows the loading screen
+if you give one, loads the program and calls `--entry`, or the program's first
+byte. The screen is a 6,912-byte `.scr`, which `build198x image` makes. The
+program must fit between the loader and the top of memory: 24016-65535 always
+does. For a program that uses the 128K's other memory banks, write your own
+loader.
+
+`--basic` puts your own listing on the disk instead:
+
+```sh
+build198x plus3 --basic loader.bas --code game.bin --load-address 32768 -o game.dsk
+```
+
+The program's file is then called `DIAG.BIN`. Your listing must load that name
+and call the right address, because the tool neither checks nor rewrites it.
+
+The disk is the +3's standard format: one side, 40 tracks and 180 KiB, in a
+standard `.dsk` file. Existing output needs `--force`, and invalid input leaves it
+alone. Other sizes, EDSK files and editing an existing disk aren't supported.
 
 ## BBC Micro discs
 

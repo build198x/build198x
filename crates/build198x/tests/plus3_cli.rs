@@ -1,11 +1,14 @@
 //! Native output, metadata, repeatability and failure preservation at the CLI.
+mod common;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 struct Fixture(PathBuf);
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("build198x-plus3-{}", std::process::id()));
+    fn new(tag: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("build198x-plus3-{tag}-{}", std::process::id()));
         std::fs::create_dir(&path).expect("unique fixture directory");
         std::fs::write(
             path.join("loader.bas"),
@@ -42,7 +45,7 @@ impl Drop for Fixture {
 
 #[test]
 fn disk_build_and_failures_preserve_inputs_and_outputs() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new("authored");
     let result = fixture.run(&["--format", "json"]);
     assert!(
         result.status.success(),
@@ -88,4 +91,76 @@ fn disk_build_and_failures_preserve_inputs_and_outputs() {
         original,
         std::fs::read(fixture.0.join("out.dsk")).expect("preserved")
     );
+}
+
+/// Runs `plus3` without the authored loader that [`Fixture::run`] always gives.
+fn run_generated(fixture: &Fixture, extra: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_build198x"))
+        .current_dir(&fixture.0)
+        .args(["plus3", "--code", "code.bin", "--load-address", "32768"])
+        .args(["-o", "border.dsk", "--force"])
+        .args(extra)
+        .output()
+        .expect("run CLI")
+}
+
+#[test]
+fn the_generated_loader_rebuilds_the_committed_example() {
+    let example = common::fixtures().join("plus3").join("border");
+    let fixture = Fixture::new("example");
+    std::fs::copy(example.join("border.bin"), fixture.0.join("code.bin")).expect("copy");
+    let out = run_generated(&fixture, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let built = std::fs::read(fixture.0.join("border.dsk")).expect("disk");
+    let expected = std::fs::read(example.join("border.dsk")).expect("committed example");
+    assert!(built == expected, "the +3 disk master's output changed");
+}
+
+#[test]
+fn a_loading_screen_goes_between_the_loader_and_the_program() {
+    let fixture = Fixture::new("screen");
+    std::fs::write(fixture.0.join("title.scr"), [0x55; 6912]).expect("screen");
+    let args = ["--screen", "title.scr", "--name", "my game"];
+    let out = run_generated(&fixture, &[&args[..], &["--format", "json"]].concat());
+    let report = String::from_utf8(out.stdout).expect("UTF-8");
+    for field in [
+        "\"code_file\":\"MYGAME.BIN\"",
+        "\"screen_file\":\"SCREEN.SCR\"",
+        "\"entry\":32768",
+    ] {
+        assert!(report.contains(field), "{field} missing from {report}");
+    }
+    let disk = std::fs::read(fixture.0.join("border.dsk")).expect("disk");
+    let parsed = format198x_amstrad_cpc_dsk::parse(&disk).expect("DSK parse");
+    let directory = &parsed.sector(1, 0, 1).expect("directory").data;
+    let names: Vec<&[u8]> = (0..3)
+        .map(|n| &directory[n * 32 + 1..n * 32 + 12])
+        .collect();
+    assert_eq!(names, [b"DISK       ", b"SCREEN  SCR", b"MYGAME  BIN"]);
+}
+
+#[test]
+fn loader_options_are_refused_when_wrong_or_with_an_authored_loader() {
+    let fixture = Fixture::new("refusals");
+    std::fs::write(fixture.0.join("border.dsk"), "keep").expect("sentinel");
+    std::fs::write(fixture.0.join("short.scr"), [0; 100]).expect("screen");
+    let cases: [(&[&str], i32); 6] = [
+        (&["--basic", "loader.bas", "--entry", "32768"], 2),
+        (&["--basic", "loader.bas", "--name", "game"], 2),
+        (&["--border", "8"], 2),
+        (&["--entry", "32769"], 2),
+        (&["--screen", "short.scr"], 3),
+        (&["--screen", "absent.scr"], 3),
+    ];
+    for (args, code) in cases {
+        let out = run_generated(&fixture, args);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {error}");
+        let kept = std::fs::read(fixture.0.join("border.dsk")).expect("sentinel");
+        assert_eq!(kept, b"keep", "{args:?}");
+    }
 }

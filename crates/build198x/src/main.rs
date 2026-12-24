@@ -2413,7 +2413,7 @@ fn top_usage() -> String {
          \x20 {name} hdf create <out.hdf> [--label <name>] [--add <host>[=<guest>]]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix]\n\
-         \x20 {name} plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>\n\
+         \x20 {name} plus3 --code <code.bin> --load-address <decimal> -o <out.dsk> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} dfs --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.ssd>\n\
          \x20 {name} d64 --code <game.prg> | --basic <in.bas> -o <out.d64>\n\
          \x20 {name} crt --code <game.prg> -o <out.crt>\n\
@@ -3649,108 +3649,184 @@ fn adf_verb_usage(verb: &str) -> String {
 
 // --- basic: a BASIC listing to the file its machine loads ---
 
+const PLUS3_USAGE: &str =
+    "build198x plus3 — master a Spectrum +3 disk that the Loader menu option starts
+
+usage:
+  build198x plus3 --code <code.bin> --load-address <decimal> -o <out.dsk> [options]
+  build198x plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk>
+
+Writes a standard 180 KiB +3 disk. The +3's menu runs the BASIC program called
+DISK, which is generated: it sets the colours, CLEARs below the CODE, shows the
+loading screen if there is one, loads the CODE and calls the entry.
+
+--basic replaces it with your own listing, used as written. The CODE is then
+called DIAG.BIN, your listing must load and call it, and the loader options
+below do not apply.
+
+loader options:
+  --screen <screen.scr>    6912-byte loading screen (default: none)
+  --entry <decimal>        address the program starts at (default: the load
+                           address)
+  --name <name>            names the CODE's file: its first eight letters and
+                           digits, then .BIN (default: the output file's stem)
+  --border|--paper|--ink <0-7>   the loader's colours (default: 0)
+
+options:
+  --format text|json       report format (default: text)
+  --force                  replace an existing output file
+
+exit codes: the same for every command; see `build198x --help`";
+
 fn plus3_command(args: &[String]) -> ExitCode {
-    const USAGE: &str = "build198x plus3 --basic <loader.bas> --code <code.bin> --load-address <decimal> -o <out.dsk> [--format text|json] [--force]\n\nWrites a standard 180 KiB +3 disk: DISK autoruns its first BASIC line; DIAG.BIN carries CODE at the supplied address. The authored loader must load and call it.\n\nexit codes: the same for every command; see `build198x --help`";
-    let fail = |message: &str, code| {
-        eprintln!("build198x plus3: {message}");
-        ExitCode::from(code)
-    };
-    let (fmt, args) = match adf_take_format(args) {
-        Ok(value) => value,
-        Err(e) => return fail(&e, exit::USAGE),
-    };
+    match plus3_run(args) {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err((message, code)) => {
+            eprintln!("build198x plus3: {message}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn plus3_run(args: &[String]) -> Result<String, (String, u8)> {
+    use build198x::plus3::{AUTHORED_CODE_FILE, Loader, SCREEN_FILE, build, code_file_name};
+    let usage = |message: String| (message, exit::USAGE);
+    let (fmt, args) = adf_take_format(args).map_err(usage)?;
     let (mut basic, mut code, mut output, mut load) = (None, None, None, None);
+    let (mut screen, mut entry, mut name) = (None, None, None);
+    let (mut border, mut paper, mut ink) = (None, None, None);
     let mut force = false;
-    let mut i = 0;
-    while i < args.len() {
-        let target = match args[i].as_str() {
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
+    let mut args = args.iter().map(String::as_str);
+    while let Some(flag) = args.next() {
+        let target = match flag {
+            "--help" | "-h" => return Ok(PLUS3_USAGE.to_owned()),
             "--force" => {
                 force = true;
-                i += 1;
                 continue;
             }
             "--basic" => &mut basic,
             "--code" => &mut code,
             "-o" | "--output" => &mut output,
             "--load-address" => &mut load,
-            other => return fail(&format!("unknown argument `{other}`\n{USAGE}"), exit::USAGE),
+            "--screen" => &mut screen,
+            "--entry" => &mut entry,
+            "--name" => &mut name,
+            "--border" => &mut border,
+            "--paper" => &mut paper,
+            "--ink" => &mut ink,
+            other => {
+                return Err(usage(format!(
+                    "unknown argument `{other}`\n\n{PLUS3_USAGE}"
+                )));
+            }
         };
-        i += 1;
-        let Some(value) = args.get(i) else {
-            return fail("flag needs a value", exit::USAGE);
+        let Some(value) = args.next() else {
+            return Err(usage(format!("{flag} needs a value")));
         };
         if target.replace(value).is_some() {
-            return fail("duplicate argument", exit::USAGE);
+            return Err(usage(format!("{flag} given twice")));
         }
-        i += 1;
     }
-    let (Some(basic), Some(code), Some(output), Some(load)) = (basic, code, output, load) else {
-        return fail(USAGE, exit::USAGE);
+    let (Some(code), Some(output), Some(load)) = (code, output, load) else {
+        return Err(usage(format!(
+            "--code, --load-address and -o are required\n\n{PLUS3_USAGE}"
+        )));
     };
-    let load: u16 = match load.parse() {
-        Ok(value) => value,
-        Err(_) => return fail("load address must be decimal 0..65535", exit::USAGE),
+    if basic.is_some() {
+        let generated_only = [
+            ("--screen", screen),
+            ("--entry", entry),
+            ("--name", name),
+            ("--border", border),
+            ("--paper", paper),
+            ("--ink", ink),
+        ];
+        if let Some((flag, _)) = generated_only.iter().find(|(_, value)| value.is_some()) {
+            return Err(usage(format!(
+                "{flag} is for the generated loader; with --basic your listing decides"
+            )));
+        }
+    }
+    let address = |flag: &str, value: &str| {
+        (value.parse::<u16>()).map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
     };
+    let load = address("--load-address", load)?;
+    let entry = entry.map(|value| address("--entry", value)).transpose()?;
+    let colour = |flag: &str, value: Option<&str>| match value {
+        None => Ok(0),
+        Some(value) => (value.parse::<u8>().ok().filter(|colour| *colour < 8))
+            .ok_or_else(|| usage(format!("{flag} must be 0..7"))),
+    };
+    let (border, paper, ink) = (
+        colour("--border", border)?,
+        colour("--paper", paper)?,
+        colour("--ink", ink)?,
+    );
     let out = Path::new(output);
-    if !out
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("dsk"))
-    {
-        return fail("output must have a .dsk extension", exit::USAGE);
-    }
-    // Canonical paths catch aliases and symlinks. Atomic rename replaces a
-    // hardlink's directory entry rather than modifying its shared input inode.
-    if let Ok(canonical) = out.canonicalize()
-        && [basic, code]
-            .iter()
-            .any(|p| Path::new(p).canonicalize().is_ok_and(|p| p == canonical))
-    {
-        return fail("output aliases an input", exit::OUTPUT);
-    }
-    if out.symlink_metadata().is_ok() && !force {
-        return fail("output already exists (use --force)", exit::OUTPUT);
-    }
-    let source = match std::fs::read_to_string(basic) {
-        Ok(value) => value,
-        Err(e) => return fail(&format!("cannot read {basic}: {e}"), exit::INPUT),
+    let inputs: Vec<&str> = [Some(code), basic, screen].into_iter().flatten().collect();
+    check_master_output(out, "dsk", &inputs, force)
+        .map_err(|(message, code)| (message.to_owned(), code))?;
+    let read = |path: &str| {
+        std::fs::read(path).map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))
     };
-    let payload = match std::fs::read(code) {
-        Ok(value) => value,
-        Err(e) => return fail(&format!("cannot read {code}: {e}"), exit::INPUT),
+    let source = basic
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))
+        })
+        .transpose()?;
+    let payload = read(code)?;
+    let screen = screen.map(read).transpose()?;
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let generated_name = code_file_name(name.unwrap_or(&stem.unwrap_or_default()));
+    let (loader, code_file) = match &source {
+        Some(source) => (Loader::Authored(source), AUTHORED_CODE_FILE),
+        None => (
+            Loader::Generated {
+                border,
+                paper,
+                ink,
+                entry,
+                screen: screen.as_deref(),
+                code_file: &generated_name,
+            },
+            generated_name.as_str(),
+        ),
     };
-    let built = match build198x::plus3::build(&source, &payload, load) {
-        Ok(value) => value,
-        Err(e) => return fail(&e.to_string(), basic_error_code(e.kind)),
-    };
-    if let Err(e) = write_atomic(out, &built.bytes) {
-        return fail(&e.to_string(), exit::OUTPUT);
-    }
-    if fmt == AdfFormat::Json {
-        println!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"format\":\"standard-dsk-plus3-180k\",\"bytes\":{},\"basic_file\":\"DISK\",\"code_file\":\"DIAG.BIN\",\"autorun\":{},\"basic_length\":{},\"code_length\":{},\"load_address\":{}}}",
+    let built =
+        build(loader, &payload, load).map_err(|e| (e.to_string(), basic_error_code(e.kind)))?;
+    write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
+    Ok(if fmt == AdfFormat::Json {
+        let entry = (built.entry).map_or_else(|| "null".to_owned(), |entry| entry.to_string());
+        let screen = screen.map_or_else(|| "null".to_owned(), |_| format!("\"{SCREEN_FILE}\""));
+        format!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"format\":\"standard-dsk-plus3-180k\",\"bytes\":{},\"basic_file\":\"DISK\",\"code_file\":\"{code_file}\",\"screen_file\":{screen},\"autorun\":{},\"basic_length\":{},\"code_length\":{},\"load_address\":{load},\"entry\":{entry}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
             built.autorun,
             built.basic_length,
             payload.len(),
-            load
-        );
+        )
     } else {
-        println!(
-            "{}: {} bytes; DISK autorun {}; DIAG.BIN {} bytes at {}",
-            output,
+        let started = (built.entry)
+            .map(|entry| format!(", started at {entry}"))
+            .unwrap_or_default();
+        let shown = if screen.is_some() {
+            " a loading screen;"
+        } else {
+            ""
+        };
+        format!(
+            "{output}: {} bytes; DISK autorun {};{shown} {code_file} {} bytes at {load}{started}",
             built.bytes.len(),
             built.autorun,
             payload.len(),
-            load
-        );
-    }
-    ExitCode::SUCCESS
+        )
+    })
 }
 
 const TAPE_USAGE: &str = "build198x tape — master a program onto a tape its machine loads
