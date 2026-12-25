@@ -21,6 +21,9 @@ body:
         - c64.tap
         - c64-8k.crt
         - c64-16k.crt
+        - vic20.d64
+        - vic20.tap
+        - vic20-8k.a0
         - bbc.ssd
         - bbc.uef
     validations:
@@ -62,5 +65,4 @@ body:
     id: version
     attributes:
       label: Build198x version
-      description: The files on our website were made with 0.12.2. Change this only if you built your own.
-      value: "0.12.2"
+      description: Only needed if you built the file yourself.

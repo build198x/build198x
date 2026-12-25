@@ -1,7 +1,7 @@
 # Real-hardware test pack
 
 These tapes, disks and cartridges check whether media made by Build198x loads on
-a real Spectrum, CPC, C64 or BBC Micro. Each one loads, compares every byte of a
+a real Spectrum, CPC, C64, VIC-20 or BBC Micro. Each one loads, compares every byte of a
 known pattern, and shows PASS in green or FAIL in red.
 
 **[Test on real machines](https://build198x.github.io/hardware/)** has the
@@ -25,4 +25,4 @@ to check the tests themselves after changing them.
 |---|---|
 | `build.py` | Makes the patterns and pictures, and calls Build198x |
 | `check-z80.asm`, `check-6502.asm` | Compare the pattern and print the result |
-| `spectrum.asm`, `cpc.asm`, `c64.asm`, `bbc.asm` | Print text and colour the screen on each machine |
+| `spectrum.asm`, `cpc.asm`, `c64.asm`, `vic20.asm`, `bbc.asm` | Print text and colour the screen on each machine |

@@ -505,7 +505,8 @@ MAME or an EPROM.
 ## Trying them on a real machine
 
 The tapes, disks and cartridges above have been checked in emulators, not yet on
-real hardware. If you have a working Spectrum, CPC, C64 or BBC Micro, please
+real hardware. If you have a working Spectrum, CPC, C64, VIC-20 or BBC
+Micro, please
 [try our tests](https://build198x.github.io/hardware/). They check themselves and
 show PASS or FAIL.
 
