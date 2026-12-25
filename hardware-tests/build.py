@@ -161,6 +161,15 @@ def main():
                    mos6502(work, "c64.asm", f"C64 {size.upper()} CARTRIDGE", 0x8020,
                            end - 0x8020, basic), 0x8020)
 
+        # VIC-20, with no RAM added
+        master(("tape", "--machine", "commodore-vic-20"), "vic20.tap",
+               mos6502(work, "vic20.asm", "VIC-20 TAPE", 0x1100, 2560), 0x1100, "--name", "TEST")
+        master(("d64", "--machine", "commodore-vic-20"), "vic20.d64",
+               mos6502(work, "vic20.asm", "VIC-20 DISK", 0x1100, 0x1E00 - 0x1100), 0x1100,
+               "--name", "TEST")
+        master(("crt", "--machine", "commodore-vic-20"), "vic20-8k.a0",
+               mos6502(work, "vic20.asm", "VIC-20 8K CARTRIDGE", 0xA020, 0xC000 - 0xA020), 0xA020)
+
         # BBC Micro
         master(("tape", "--machine", "acorn-bbc-micro"), "bbc.uef",
                mos6502(work, "bbc.asm", "BBC MICRO TAPE", 0x1900, 4096), 0x1900, "--name", "TEST",
