@@ -8,6 +8,8 @@
 //! - **BBC Micro:** a UEF tape holding the file BASIC's own SAVE would write.
 //! - **Amstrad CPC:** a CDT tape holding the file `SAVE"name"` would write, or
 //!   the plain-text one `SAVE"name",A` would ([`build_ascii`]).
+//! - **MSX:** a CAS tape holding the file `CSAVE` would write, or the
+//!   plain-text one `SAVE"CAS:"` would. [`build_msx`] also writes it as sound.
 //!
 //! The tokenisers are the Format198x dialect crates; this module only picks
 //! the dialect and the container for a machine. [`Machine`] is the one list
@@ -16,11 +18,12 @@
 pub mod lint;
 
 use crate::c64::Program;
-use crate::tape::{amstrad_cpc, commodore_c64, commodore_vic_20};
+use crate::tape::{amstrad_cpc, commodore_c64, commodore_vic_20, microsoft_msx1};
 use crate::vic20::{self, Memory};
 use format198x_acorn_uef::{Uef, cassette::CassetteFile};
 pub use format198x_amstrad_cpc_bas::Basic as CpcBasic;
 use format198x_amstrad_cpc_cassette as cpc_tape;
+use format198x_microsoft_msx_cassette::Contents;
 use format198x_sinclair_zx_spectrum_tap::{Header, HeaderKind, TapBlock, encode};
 
 /// The auto-start line the Spectrum ROM reads as "do not run": any value of
@@ -58,6 +61,8 @@ pub enum Machine {
     /// Locomotive BASIC, written as a `.cdt` tape. BASIC 1.0 is the CPC464's,
     /// and 1.1 the CPC664's and CPC6128's.
     AmstradCpc(CpcBasic),
+    /// MSX BASIC, written as a `.cas` tape. It is the same on every MSX.
+    MicrosoftMsx1,
 }
 
 impl Machine {
@@ -72,6 +77,7 @@ impl Machine {
             "commodore-vic-20" => Some(Self::CommodoreVic20(Memory::Unexpanded)),
             "acorn-bbc-micro" => Some(Self::AcornBbcMicro),
             "amstrad-cpc" => Some(Self::AmstradCpc(CpcBasic::V1_0)),
+            "microsoft-msx1" => Some(Self::MicrosoftMsx1),
             _ => None,
         }
     }
@@ -106,6 +112,7 @@ impl Machine {
             Self::CommodoreVic20(_) => "commodore-vic-20",
             Self::AcornBbcMicro => "acorn-bbc-micro",
             Self::AmstradCpc(_) => "amstrad-cpc",
+            Self::MicrosoftMsx1 => "microsoft-msx1",
         }
     }
 
@@ -117,6 +124,7 @@ impl Machine {
             Self::CommodoreC64 | Self::CommodoreVic20(_) => "prg",
             Self::AcornBbcMicro => "uef",
             Self::AmstradCpc(_) => "cdt",
+            Self::MicrosoftMsx1 => "cas",
         }
     }
 }
@@ -223,6 +231,12 @@ impl From<format198x_amstrad_cpc_bas::ListingError> for Error {
     }
 }
 
+impl From<format198x_microsoft_msx_bas::ListingError> for Error {
+    fn from(e: format198x_microsoft_msx_bas::ListingError) -> Self {
+        Self::input(e.line, e.message)
+    }
+}
+
 impl From<format198x_commodore_c64_bas::ListingError> for Error {
     fn from(e: format198x_commodore_c64_bas::ListingError) -> Self {
         Self::input(e.line, e.message)
@@ -231,7 +245,8 @@ impl From<format198x_commodore_c64_bas::ListingError> for Error {
 
 /// Tokenise one listing and package it for `machine`. `name` is the tape
 /// header name, put through [`tape_name`] for the Spectrum,
-/// [`bbc_tape_name`] for the BBC Micro and [`cpc_tape_name`] for the CPC.
+/// [`bbc_tape_name`] for the BBC Micro, [`cpc_tape_name`] for the CPC and
+/// [`microsoft_msx1::tape_name`] for the MSX.
 /// `autorun` makes a Spectrum tape run
 /// from the program's first line once loaded.
 ///
@@ -326,7 +341,61 @@ pub fn build(machine: Machine, source: &str, name: &str, autorun: bool) -> Resul
                 autorun: None,
             })
         }
+        Machine::MicrosoftMsx1 => build_msx(source, name, false, microsoft_msx1::Image::Cas),
     }
+}
+
+/// Package an MSX listing as a tape: the stored program `CSAVE` writes, which
+/// `CLOAD` loads, or with `ascii` the text `SAVE"CAS:"` writes, which
+/// `RUN"CAS:"` loads and starts. [`Built::program`] is the stored program
+/// either way.
+///
+/// # Errors
+/// Returns the tokeniser's error, which names the source line when there is
+/// one.
+pub fn build_msx(
+    source: &str,
+    name: &str,
+    ascii: bool,
+    image: microsoft_msx1::Image,
+) -> Result<Built, Error> {
+    let lines = source.lines().filter(|l| !l.trim().is_empty()).count();
+    let program = format198x_microsoft_msx_bas::tokenise(source)?.bytes;
+    if lines == 0 {
+        return Err(Error::input(0, "Enter at least one numbered BASIC line"));
+    }
+    let contents = if ascii {
+        Contents::Text(msx_text(source)?)
+    } else {
+        Contents::Program(program.clone())
+    };
+    Ok(Built {
+        bytes: microsoft_msx1::tape(&microsoft_msx1::tape_name(name), contents, image)?,
+        lines,
+        program_length: program.len(),
+        program,
+        autorun: None,
+    })
+}
+
+/// An MSX listing as `SAVE"CAS:"` writes it, without its end mark.
+fn msx_text(source: &str) -> Result<Vec<u8>, Error> {
+    use format198x_microsoft_msx_bas::{lex_line, listed_form};
+    let mut text = Vec::new();
+    for (index, listed) in listed_form(source)? {
+        for c in listed.trim_end().chars() {
+            if c.is_ascii() {
+                text.push(c as u8);
+                continue;
+            }
+            // A remark keeps its characters as they are, after its token.
+            let remark =
+                lex_line(&format!("1 REM{c}")).map_err(|e| Error::input(index + 1, e.message))?;
+            text.extend((remark.pieces.into_iter()).flat_map(|p| p.bytes).skip(1));
+        }
+        text.extend(b"\r\n");
+    }
+    Ok(text)
 }
 
 /// Package a CPC listing as plain text, the file `SAVE"name",A` writes: each

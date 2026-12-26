@@ -2,7 +2,8 @@
 
 **Status:** Built for the Spectrum (2026-11-07, build198x/build198x#60), the
 Amstrad CPC (2026-12-23, build198x/build198x#189), the BBC Micro
-(2026-12-23, build198x/build198x#195), the C64 and the VIC-20 (2026-12-24). Placement settled in
+(2026-12-23, build198x/build198x#195), the C64 and the VIC-20 (2026-12-24), and
+the MSX (2026-12-26, build198x/build198x#236). Placement settled in
 Build198x by the umbrella record
 the 198x family's decision *Tape framing vs tape mastering: the seam runs through the tape, not around it* (private).
 
@@ -210,6 +211,31 @@ None has been run on a real VIC-20.
 Out until a game needs them: 16K and bank-switched cartridges, and programs that
 use the 3K and 8K areas together.
 
+## The MSX (2026-12-26)
+
+Built to complete the MSX's media, as the machines before it were
+(build198x/build198x#236).
+
+`--machine microsoft-msx1` writes one machine-code file, which `BLOAD"CAS:",R`
+loads and starts. The layout is
+[`format198x-microsoft-msx-cassette`](https://crates.io/crates/format198x-microsoft-msx-cassette)'s.
+
+The output is a `.cas` or a `.wav`. A `.cas` says nothing about timing, and no
+common tool plays one into a real MSX without turning it into sound first, so
+the tool does that itself. It samples at 48,000 Hz because every wave is then a
+whole number of samples at both speeds.
+
+The program must lie within `$8000`–`$EFFF`. The top is a round figure just
+below BASIC's stack, which reached `$F062` at its lowest while three machines
+loaded a tape. A disc system lowers it further, by an amount that depends on the
+machine, so the README says so and the tool doesn't guess.
+
+Checked in MAME with the machines' own ROMs. A program filling all 28 KB arrived
+with every byte correct on a Toshiba HX-10 at 1200 and 2400 baud, and on a Sony
+HB-10P at 2400. A 3,000-byte one started at its own entry address, as a `.wav`
+on the HB-10P and a `.cas` on the HX-10. A BASIC listing ran on the HX-10 both
+ways. Emu198x can't load MSX tapes yet, and none has been run on a real MSX.
+
 ## Scope fence
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
@@ -218,7 +244,8 @@ and 16K models, and the 128K's extra banks. In, for the CPC: one machine-code fi
 with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
 screen and its generated loader. In, for the C64 and VIC-20: one program at the KERNAL's
-own speed, with a generated loader if it needs one. Out until their own gates fire: Spectrum TZX,
+own speed, with a generated loader if it needs one. In, for the MSX: one
+machine-code file at 1200 or 2400 baud. Out until their own gates fire: Spectrum TZX,
 turbo loaders, multiload, copy protection, authored loaders for the CPC
 and the BBC Micro, C64 fast loaders and loading screens, 300 baud, locked files,
 and other machines' tape formats.
@@ -237,4 +264,4 @@ Format198x: the BASIC tokeniser
 ([`format198x-sinclair-zx-spectrum-bas`](https://crates.io/crates/format198x-sinclair-zx-spectrum-bas))
 the TAP codec
 ([`format198x-sinclair-zx-spectrum-tap`](https://crates.io/crates/format198x-sinclair-zx-spectrum-tap)),
-and the CPC's, BBC Micro's and Commodores' cassette files, named above.
+and the CPC's, BBC Micro's, Commodores' and MSX's cassette files, named above.

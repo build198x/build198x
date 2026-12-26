@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use format198x_acorn_bbc_micro_bas as bbc;
 use format198x_amstrad_cpc_bas as cpc;
 use format198x_commodore_c64_bas as c64;
+use format198x_microsoft_msx_bas as msx;
 use format198x_sinclair_zx_spectrum_bas as zx;
 
 use super::{Error, Machine};
@@ -114,6 +115,12 @@ pub fn check(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
                 numbers.push((index, lexed.number));
             }
         }
+        Machine::MicrosoftMsx1 => {
+            for (index, raw) in numbered_lines(source) {
+                let lexed = msx::lex_line(raw).map_err(|e| at_line(index, e.message))?;
+                numbers.push((index, lexed.number));
+            }
+        }
     }
     line_order(&numbers, &mut findings);
     findings.sort_by_key(|f| (f.line, f.column));
@@ -173,6 +180,11 @@ pub fn fix(machine: Machine, source: &str) -> Result<Option<String>, Error> {
                 let body: Vec<u8> = lexed.pieces.into_iter().flat_map(|p| p.bytes).collect();
                 cpc::list_line(basic, lexed.number, &body)
             }
+            Machine::MicrosoftMsx1 => {
+                let lexed = msx::lex_line(raw).map_err(|e| at_line(index, e.message))?;
+                let body: Vec<u8> = lexed.pieces.into_iter().flat_map(|p| p.bytes).collect();
+                msx::list_line(lexed.number, &body)
+            }
         };
         fixed.push_str(listed.trim_end());
         fixed.push('\n');
@@ -204,6 +216,7 @@ fn listing_form(machine: Machine, source: &str) -> Result<Vec<Finding>, Error> {
         Machine::CommodoreC64 | Machine::CommodoreVic20(_) => c64::listed_form(source)?,
         Machine::AcornBbcMicro => bbc::listed_form(source)?,
         Machine::AmstradCpc(basic) => cpc::listed_form(basic, source)?,
+        Machine::MicrosoftMsx1 => msx::listed_form(source)?,
     };
     let lines: Vec<&str> = source.lines().collect();
     let mut findings: Vec<Finding> = listed

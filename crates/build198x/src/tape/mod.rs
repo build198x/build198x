@@ -8,6 +8,7 @@ pub mod acorn_bbc_micro;
 pub mod amstrad_cpc;
 pub mod commodore_c64;
 pub mod commodore_vic_20;
+pub mod microsoft_msx1;
 pub mod sinclair_zx_spectrum;
 
 /// The machine ids `build198x tape --machine` accepts, as `mediaspec198x`
@@ -17,5 +18,6 @@ pub const MACHINES: &[&str] = &[
     "amstrad-cpc",
     "commodore-c64",
     "commodore-vic-20",
+    "microsoft-msx1",
     "sinclair-zx-spectrum",
 ];

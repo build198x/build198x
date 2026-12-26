@@ -1,11 +1,11 @@
 # Decision: the BASIC build — Code198x's BASIC lessons book a listing-to-media verb
 
 **Status:** Active. Built 2026-09-26; BBC Micro added 2026-12-16; Amstrad CPC
-added 2026-12-23. The
+added 2026-12-23; MSX added 2026-12-26. The
 tokenisers live in Format198x as
 [`format198x-sinclair-zx-spectrum-bas`](https://github.com/format198x/format198x),
-`format198x-commodore-c64-bas`, `format198x-acorn-bbc-micro-bas` and
-`format198x-amstrad-cpc-bas`; `build198x basic` consumes them from crates.io.
+`format198x-commodore-c64-bas`, `format198x-acorn-bbc-micro-bas`,
+`format198x-amstrad-cpc-bas` and `format198x-microsoft-msx-bas`; `build198x basic` consumes them from crates.io.
 
 **Date:** 2026-09-26.
 
@@ -19,6 +19,8 @@ Build198x turns a numbered BASIC listing into the file its machine loads:
 - **BBC Micro:** a `.uef` tape holding the file BASIC II's `SAVE` would write.
 - **Amstrad CPC:** a `.cdt` tape holding the file Locomotive BASIC's `SAVE`
   would write, or with `--ascii` the plain text `SAVE"name",A` would.
+- **MSX:** a `.cas` tape, or the same tape as sound in a `.wav`, holding the file
+  `CSAVE` would write, or with `--ascii` the plain text `SAVE"CAS:name"` would.
 
 `--machine` picks the machine, and the BASIC and the container follow from it.
 The design is in
