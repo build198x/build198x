@@ -370,7 +370,7 @@ pub fn build_msx(
         Contents::Program(program.clone())
     };
     Ok(Built {
-        bytes: microsoft_msx1::tape(&microsoft_msx1::tape_name(name), contents, image)?,
+        bytes: microsoft_msx1::tape(vec![(&microsoft_msx1::tape_name(name), contents)], image)?,
         lines,
         program_length: program.len(),
         program,
@@ -379,7 +379,7 @@ pub fn build_msx(
 }
 
 /// An MSX listing as `SAVE"CAS:"` writes it, without its end mark.
-fn msx_text(source: &str) -> Result<Vec<u8>, Error> {
+pub(crate) fn msx_text(source: &str) -> Result<Vec<u8>, Error> {
     use format198x_microsoft_msx_bas::{lex_line, listed_form};
     let mut text = Vec::new();
     for (index, listed) in listed_form(source)? {

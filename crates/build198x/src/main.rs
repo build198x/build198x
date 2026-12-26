@@ -3945,7 +3945,8 @@ machines:
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it.
                          With --screen, it shows the screen first
   microsoft-msx1         a .cas or .wav of one machine-code file; BLOAD\"CAS:\",R
-                         loads and starts it
+                         loads and starts it. With --screen, RUN\"CAS:\" shows the
+                         screen, then loads it
   acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
                          With --screen, CHAIN \"\" shows the screen, then loads it
 
@@ -4013,6 +4014,10 @@ CPC options:
   --speed 1000|2000        baud; 2000 halves the wait (default: 1000)
 
 MSX options:
+  --screen <screen.sc2>    SCREEN 2 loading screen: 14336 or 16384 bytes of video
+                           RAM, or 6144 of shapes and 6144 of colours
+  --border <0-15>          the border's colour, with --screen (default: the
+                           machine's own)
   --speed 1200|2400        baud, for a .wav only; 2400 halves the wait, but not
                            every tape deck can keep up (default: 1200)";
 
@@ -4161,12 +4166,10 @@ fn tape_command(args: &[String]) -> ExitCode {
     }
     if machine == Some("microsoft-msx1") {
         let others = [
-            ("--screen", screen),
             ("--basic", basic),
             ("--model", model),
             ("--code-name", code_name),
             ("--screen-name", screen_name),
-            ("--border", border),
             ("--paper", paper),
             ("--ink", ink),
             ("--screen-mode", screen_mode),
@@ -4178,7 +4181,9 @@ fn tape_command(args: &[String]) -> ExitCode {
                 exit::USAGE,
             ),
             Some((flag, _)) => fail(&format!("{flag} is not for the MSX"), exit::USAGE),
-            None => match msx_tape(code, load, entry, output, name, speed, force, fmt) {
+            None => match msx_tape(
+                code, load, entry, output, name, speed, screen, border, force, fmt,
+            ) {
                 Ok(report) => {
                     println!("{report}");
                     ExitCode::SUCCESS
@@ -5104,7 +5109,8 @@ fn msx_image(
     }
 }
 
-/// The MSX half of `build198x tape`: one machine-code file.
+/// The MSX half of `build198x tape`: one machine-code file, with a loader if
+/// it has a loading screen.
 #[allow(clippy::too_many_arguments)]
 fn msx_tape(
     code: Option<&str>,
@@ -5113,10 +5119,12 @@ fn msx_tape(
     output: Option<&str>,
     name: Option<&str>,
     speed: Option<&str>,
+    screen: Option<&str>,
+    border: Option<&str>,
     force: bool,
     fmt: AdfFormat,
 ) -> Result<String, (String, u8)> {
-    use build198x::tape::microsoft_msx1::{Image, Options, build, tape_name};
+    use build198x::tape::microsoft_msx1::{Image, Options, Screen, build, tape_name};
     let usage = |message: String| (message, exit::USAGE);
     let (Some(path), Some(load), Some(output)) = (code, load, output) else {
         return Err(usage(format!(
@@ -5134,10 +5142,21 @@ fn msx_tape(
         Image::Cas => "cas",
         Image::Wav(_) => "wav",
     };
-    check_master_output(out, extension, &[path], force)
+    if border.is_some() && screen.is_none() {
+        return Err(usage("--border needs --screen".to_owned()));
+    }
+    let border = (border.map(str::parse::<u8>).transpose())
+        .ok()
+        .filter(|colour| colour.is_none_or(|c| c <= 15))
+        .ok_or_else(|| usage("--border must be 0..15".to_owned()))?;
+    let inputs: Vec<&str> = std::iter::once(path).chain(screen).collect();
+    check_master_output(out, extension, &inputs, force)
         .map_err(|(message, code)| (message.to_owned(), code))?;
-    let payload =
-        std::fs::read(path).map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))?;
+    let read = |path: &str| {
+        std::fs::read(path).map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))
+    };
+    let payload = read(path)?;
+    let picture = screen.map(read).transpose()?;
     // A name taken from the file is made to fit; one asked for is not.
     let stem = (out.file_stem()).map_or_else(String::new, |s| tape_name(&s.to_string_lossy()));
     let name = name.unwrap_or(&stem);
@@ -5147,6 +5166,7 @@ fn msx_tape(
         entry,
         name,
         image,
+        screen: picture.as_deref().map(|data| Screen { data, border }),
     })
     .map_err(|e| (e.message, basic_error_code(e.kind)))?;
     write_atomic(out, &built.bytes).map_err(|e| (e.to_string(), exit::OUTPUT))?;
@@ -5157,16 +5177,22 @@ fn msx_tape(
     let (bytes, length, entry) = (built.bytes.len(), payload.len(), built.entry);
     Ok(if fmt == AdfFormat::Json {
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"microsoft-msx1\",\"format\":\"microsoft-msx-{extension}\",\"bytes\":{bytes},\"name\":\"{}\",\"baud\":{},\"code_length\":{length},\"load_address\":{load_address},\"entry\":{entry}}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"microsoft-msx1\",\"format\":\"microsoft-msx-{extension}\",\"bytes\":{bytes},\"name\":\"{}\",\"baud\":{},\"code_length\":{length},\"load_address\":{load_address},\"entry\":{entry},\"screen\":{}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             json_escape(name),
             baud.map_or_else(|| "null".to_owned(), |b| b.to_string()),
+            picture.is_some(),
         )
     } else {
+        let (screen, start) = if picture.is_some() {
+            (" loading screen,", "RUN\"CAS:\"")
+        } else {
+            ("", "BLOAD\"CAS:\",R")
+        };
         let baud = baud.map_or_else(String::new, |b| format!(" ({b} baud)"));
         format!(
-            "{output}: {bytes} bytes; \"{name}\", CODE {length} bytes at {load_address}, started at {entry}; start it with BLOAD\"CAS:\",R{baud}"
+            "{output}: {bytes} bytes; \"{name}\",{screen} CODE {length} bytes at {load_address}, started at {entry}; start it with {start}{baud}"
         )
     })
 }

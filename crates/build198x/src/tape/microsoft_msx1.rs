@@ -1,11 +1,15 @@
 //! Master an MSX tape (`build198x tape --machine microsoft-msx1`) of one
 //! machine-code file, which `BLOAD"CAS:",R` loads and starts.
 //!
+//! With a loading screen it is four files, and `RUN"CAS:"` starts it: a BASIC
+//! loader, the picture's shapes, its colours, then the program. A half of the
+//! picture is small enough to pass through RAM on a 16 KB machine.
+//!
 //! The layout belongs to `format198x-microsoft-msx-cassette`. This module
 //! checks that the program fits where BASIC can load it, and turns a tape into
 //! sound for a real machine.
 
-use crate::basic::Error;
+use crate::basic::{Error, msx_text};
 use format198x_microsoft_msx_cassette::{CassetteFile, Contents, GAP_MS, Record, write_cas};
 pub use format198x_microsoft_msx_cassette::{NAME_LENGTH, Speed};
 
@@ -16,6 +20,26 @@ pub const RAM_START: u32 = 0x8000;
 /// One past the last address a program can load at. BASIC's stack reaches down
 /// to `$F062` while it loads (measured on three machines).
 pub const RAM_END: u32 = 0xf000;
+
+/// The bytes a picture's shapes take, and its colours.
+const HALF: usize = 0x1800;
+
+/// Where the shapes, the table of which shape goes where, and the colours sit
+/// in video RAM in SCREEN 2.
+const SHAPES: usize = 0;
+const NAMES: usize = 0x1800;
+const COLOURS: usize = 0x2000;
+
+/// Video RAM up to the end of the colours, and all of it.
+const VRAM_LENGTHS: [usize; 2] = [COLOURS + HALF, 0x4000];
+
+/// Where each half of the picture passes through RAM. It is above the loader
+/// on a 16 KB machine, whose BASIC starts at `$C000`, and ends at `$D90B`,
+/// below the memory a disc system takes.
+const BUFFER: u16 = 0xc100;
+
+/// `LDIRVM`, the BIOS call that copies RAM to video RAM.
+const LDIRVM: u16 = 0x005c;
 
 /// Samples a second in a [`Image::Wav`]. Every wave is a whole number of them.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -39,6 +63,16 @@ pub fn speed_from_id(id: &str) -> Option<Speed> {
     }
 }
 
+/// A SCREEN 2 picture to show while the program loads.
+#[derive(Debug, Clone, Copy)]
+pub struct Screen<'a> {
+    /// The picture: 6,144 bytes of shapes and 6,144 of colours, or video RAM
+    /// from its start. Either can have the 7-byte header `BSAVE` writes.
+    pub data: &'a [u8],
+    /// The border's colour, 0 to 15; `None` to keep the machine's own.
+    pub border: Option<u8>,
+}
+
 /// What to put on the tape.
 #[derive(Debug, Clone, Copy)]
 pub struct Options<'a> {
@@ -52,6 +86,8 @@ pub struct Options<'a> {
     pub name: &'a str,
     /// How to store the tape.
     pub image: Image,
+    /// A loading screen, if it has one.
+    pub screen: Option<Screen<'a>>,
 }
 
 /// A mastered tape and what went onto it.
@@ -61,13 +97,16 @@ pub struct Built {
     pub bytes: Vec<u8>,
     /// Where the program starts.
     pub entry: u16,
+    /// The BASIC listing that leads a tape with a loading screen.
+    pub loader_source: Option<String>,
 }
 
 /// Compose the tape.
 ///
 /// # Errors
 /// Refuses an empty program, one outside the RAM BASIC leaves for it, an entry
-/// outside the program, and a name the tape can't hold.
+/// outside the program, a name the tape can't hold, and a picture that isn't
+/// SCREEN 2's.
 pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     let length = options.code.len();
     if length == 0 {
@@ -95,15 +134,107 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
             options.name
         )));
     }
-    let contents = Contents::Binary {
-        load_address: options.load_address,
-        entry_address: entry,
-        data: options.code.to_vec(),
+    let code = |name| {
+        let contents = Contents::Binary {
+            load_address: options.load_address,
+            entry_address: entry,
+            data: options.code.to_vec(),
+        };
+        (name, contents)
+    };
+    let (files, loader_source) = match &options.screen {
+        None => (vec![code(options.name)], None),
+        Some(screen) => {
+            let [shapes, colours] = picture(screen.data)?;
+            let source = loader(screen.border)?;
+            let files = vec![
+                (options.name, Contents::Text(msx_text(&source)?)),
+                ("SHAPES", half(shapes, SHAPES)),
+                ("COLOUR", half(colours, COLOURS)),
+                code("CODE"),
+            ];
+            (files, Some(source))
+        }
     };
     Ok(Built {
-        bytes: tape(options.name, contents, options.image)?,
+        bytes: tape(files, options.image)?,
         entry,
+        loader_source,
     })
+}
+
+/// The BASIC program that shows the picture and starts the program.
+fn loader(border: Option<u8>) -> Result<String, Error> {
+    let mut lines = Vec::new();
+    match border {
+        None => {}
+        Some(colour @ 0..=15) => lines.push(format!("COLOR ,,{colour}")),
+        Some(colour) => return Err(Error::argument(format!("colour {colour} is not 0–15"))),
+    }
+    lines.push("SCREEN 2".to_owned());
+    lines.extend(std::iter::repeat_n("BLOAD\"CAS:\",R".to_owned(), 3));
+    Ok((lines.iter().zip(1..))
+        .map(|(line, n)| format!("{} {line}\n", n * 10))
+        .collect())
+}
+
+/// The shapes and colours of a picture.
+fn picture(data: &[u8]) -> Result<[&[u8]; 2], Error> {
+    // BSAVE's header: a mark, then the first, last and start addresses.
+    let body = match data {
+        [0xfe, 0, 0, end_low, end_high, _, _, body @ ..]
+            if usize::from(u16::from_le_bytes([*end_low, *end_high])) + 1 == body.len() =>
+        {
+            body
+        }
+        _ => data,
+    };
+    if body.len() == HALF * 2 {
+        let (shapes, colours) = body.split_at(HALF);
+        return Ok([shapes, colours]);
+    }
+    if !VRAM_LENGTHS.contains(&body.len()) {
+        let [shown, all] = VRAM_LENGTHS;
+        return Err(Error::input(
+            0,
+            format!(
+                "an MSX picture is {} bytes of shapes and colours, or {shown} or {all} of video RAM; this one is {}",
+                HALF * 2,
+                body.len()
+            ),
+        ));
+    }
+    // SCREEN 2 gives each place on the screen a shape of its own, and the
+    // loader leaves that as it is.
+    let names = &body[NAMES..NAMES + 0x300];
+    if names.iter().zip((0..=255u8).cycle()).any(|(a, b)| *a != b) {
+        return Err(Error::input(
+            0,
+            "the picture places its shapes in an order of its own; the loader needs SCREEN 2's",
+        ));
+    }
+    Ok([&body[SHAPES..SHAPES + HALF], &body[COLOURS..COLOURS + HALF]])
+}
+
+/// Half a picture, with the code that copies it to `video` and goes back to
+/// BASIC.
+fn half(data: &[u8], video: usize) -> Contents {
+    let entry_address = BUFFER + HALF as u16;
+    let mut data = data.to_vec();
+    for (opcode, value) in [
+        (0x21, BUFFER),       // LD HL
+        (0x11, video as u16), // LD DE
+        (0x01, HALF as u16),  // LD BC
+        (0xc3, LDIRVM),       // JP
+    ] {
+        data.push(opcode);
+        data.extend(value.to_le_bytes());
+    }
+    Contents::Binary {
+        load_address: BUFFER,
+        entry_address,
+        data,
+    }
 }
 
 /// A name the tape can hold: its first six characters, with any that BASIC
@@ -120,13 +251,16 @@ pub fn tape_name(name: &str) -> String {
         .collect()
 }
 
-/// A tape of one file.
-pub(crate) fn tape(name: &str, contents: Contents, image: Image) -> Result<Vec<u8>, Error> {
-    let file = CassetteFile {
-        name: name.as_bytes().to_vec(),
-        contents,
-    };
-    let records = file.to_records().map_err(|e| Error::build(e.to_string()))?;
+/// A tape of these files, each with its name.
+pub(crate) fn tape(files: Vec<(&str, Contents)>, image: Image) -> Result<Vec<u8>, Error> {
+    let mut records = Vec::new();
+    for (name, contents) in files {
+        let file = CassetteFile {
+            name: name.as_bytes().to_vec(),
+            contents,
+        };
+        records.extend(file.to_records().map_err(|e| Error::build(e.to_string()))?);
+    }
     match image {
         Image::Cas => write_cas(&records)
             .map_err(|e| Error::build(format!("{e}; write a .wav instead, which can hold it"))),
@@ -202,6 +336,7 @@ mod tests {
             entry: None,
             name: "GAME",
             image: Image::Cas,
+            screen: None,
         }
     }
 
@@ -255,6 +390,81 @@ mod tests {
             assert_eq!(build(&o).is_ok(), ok, "{name}");
         }
         assert_eq!(tape_name("my \"café\" game"), "my -ca");
+    }
+
+    fn vram(length: usize) -> Vec<u8> {
+        let mut vram = vec![0; length];
+        vram[..HALF].fill(1);
+        for (i, name) in vram[NAMES..NAMES + 0x300].iter_mut().enumerate() {
+            *name = i as u8;
+        }
+        vram[COLOURS..COLOURS + HALF].fill(2);
+        vram
+    }
+
+    #[test]
+    fn a_loading_screen_comes_in_halves_between_a_loader_and_the_program() {
+        let video = vram(0x4000);
+        let mut o = options(&[0xc9]);
+        o.screen = Some(Screen {
+            data: &video,
+            border: Some(1),
+        });
+        let built = build(&o).unwrap();
+        let source = "10 COLOR ,,1\n20 SCREEN 2\n30 BLOAD\"CAS:\",R\n\
+                      40 BLOAD\"CAS:\",R\n50 BLOAD\"CAS:\",R\n";
+        assert_eq!(built.loader_source.as_deref(), Some(source));
+        let files: Vec<CassetteFile> = CassetteFile::read_all(&read_cas(&built.bytes).unwrap())
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let names: Vec<_> = files.iter().map(|f| f.name.as_slice()).collect();
+        assert_eq!(names, [&b"GAME"[..], b"SHAPES", b"COLOUR", b"CODE"]);
+        let text = source.replace('\n', "\r\n").into_bytes();
+        assert_eq!(files[0].contents, Contents::Text(text));
+        let half = |value: u8, video: u8| Contents::Binary {
+            load_address: 0xc100,
+            entry_address: 0xd900,
+            data: [
+                &[value; HALF][..],
+                &[0x21, 0x00, 0xc1, 0x11, 0x00, video, 0x01, 0x00, 0x18],
+                &[0xc3, 0x5c, 0x00],
+            ]
+            .concat(),
+        };
+        assert_eq!(files[1].contents, half(1, 0));
+        assert_eq!(files[2].contents, half(2, 0x20));
+    }
+
+    #[test]
+    fn a_picture_comes_with_or_without_the_rest_of_video_ram() {
+        let short = [vec![1; HALF], vec![2; HALF]].concat();
+        let saved = |body: Vec<u8>| {
+            let end = (body.len() as u16 - 1).to_le_bytes();
+            [&[0xfe, 0, 0, end[0], end[1], 0, 0][..], &body].concat()
+        };
+        for data in [
+            short.clone(),
+            vram(0x3800),
+            vram(0x4000),
+            saved(short.clone()),
+            saved(vram(0x3800)),
+            saved(vram(0x4000)),
+        ] {
+            let [shapes, colours] = picture(&data).unwrap();
+            assert!(shapes == vec![1; HALF] && colours == vec![2; HALF]);
+        }
+        let refusal = |data: &[u8]| picture(data).unwrap_err().message;
+        assert!(refusal(&short[1..]).contains("this one is 12287"));
+        let mut shuffled = vram(0x3800);
+        shuffled[NAMES] = 1;
+        assert!(refusal(&shuffled).contains("order of its own"));
+        let mut o = options(&[0xc9]);
+        o.screen = Some(Screen {
+            data: &short,
+            border: Some(16),
+        });
+        assert!(build(&o).unwrap_err().message.contains("colour 16"));
     }
 
     /// The waves themselves, read back as a machine would hear them.

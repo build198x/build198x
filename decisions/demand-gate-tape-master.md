@@ -236,6 +236,26 @@ HB-10P at 2400. A 3,000-byte one started at its own entry address, as a `.wav`
 on the HB-10P and a `.cas` on the HX-10. A BASIC listing ran on the HX-10 both
 ways. Emu198x can't load MSX tapes yet, and none has been run on a real MSX.
 
+### Its loading screen (2026-12-26)
+
+`--screen` puts a BASIC loader and a SCREEN 2 picture ahead of the program, and
+`RUN"CAS:"` starts the tape. The loader is plain text, because that is the only
+kind of BASIC file an MSX loads and runs in one go.
+
+MSX BASIC can't load a tape straight into video memory without a disc system. So
+the picture comes in two files, its shapes and its colours, and each ends with 12
+bytes of code that copy it across. A half fits in RAM on a 16 KB machine, and at
+`$C100`–`$D90B` it is also clear of a disc system's memory: a Panasonic CF-3300's
+stack reached down to `$DB2D`.
+
+The tool takes video memory as it is and doesn't convert pictures. It refuses one
+that rearranges SCREEN 2's table of shapes, because the loader doesn't send that
+table.
+
+Checked in MAME, at 2400 baud. The picture and program arrived with every byte
+correct on the HX-10 and HB-10P with a program filling all 28 KB, and with a
+3,000-byte one on a 16 KB Sony HB-55P, an SPC-800 and the CF-3300.
+
 ## Scope fence
 
 In, for the Spectrum: TAP composition through Format198x's TAP and BASIC crates,
@@ -245,7 +265,8 @@ with or without a loading screen and its generated loader. In,
 for the BBC Micro: one machine-code file at 1200 baud, with or without a loading
 screen and its generated loader. In, for the C64 and VIC-20: one program at the KERNAL's
 own speed, with a generated loader if it needs one. In, for the MSX: one
-machine-code file at 1200 or 2400 baud. Out until their own gates fire: Spectrum TZX,
+machine-code file at 1200 or 2400 baud, with or without a loading screen and its
+generated loader. Out until their own gates fire: Spectrum TZX,
 turbo loaders, multiload, copy protection, authored loaders for the CPC
 and the BBC Micro, C64 fast loaders and loading screens, 300 baud, locked files,
 and other machines' tape formats.
