@@ -17,6 +17,11 @@ body:
         - spectrum-48k.tap
         - cpc.dsk
         - cpc.cdt
+        - msx.dsk
+        - msx.wav
+        - msx.cas
+        - msx-16k.rom
+        - msx-32k.rom
         - c64.d64
         - c64.tap
         - c64-8k.crt
