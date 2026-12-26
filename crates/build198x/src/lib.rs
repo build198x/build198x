@@ -36,6 +36,7 @@ pub mod crt;
 pub mod d64;
 pub mod dfs;
 pub mod format;
+pub mod msxdos;
 pub mod plus3;
 mod plus3_reader;
 pub mod spectrum_banks;
