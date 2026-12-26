@@ -17,7 +17,7 @@ build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
 build198x msxdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an MSX disk that starts itself
 build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 or VIC-20 disk
-build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64 or VIC-20 cartridge
+build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64, VIC-20 or MSX cartridge
 ```
 
 ## The tools
@@ -48,7 +48,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`d64`** — masters a C64 or VIC-20 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks) and [VIC-20 media](#vic-20-media).
 
-**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, or an 8K VIC-20 one. See [C64 cartridges](#c64-cartridges) and [VIC-20 media](#vic-20-media).
+**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, an 8K VIC-20 one, or an MSX one, which can hold BASIC instead. See [C64 cartridges](#c64-cartridges), [VIC-20 media](#vic-20-media) and [MSX cartridges](#msx-cartridges).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 or VIC-20 `.prg` or `.tap` tape, a BBC Micro `.uef` tape, an Amstrad CPC `.cdt` tape, or an MSX `.cas` or `.wav` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -497,6 +497,28 @@ picture takes none of it.
 
 The image is one side of 80 tracks: 360 KB, which every 3.5-inch MSX drive reads.
 `--sides 2` makes a 720 KB disk for a double-sided drive.
+
+## MSX cartridges
+
+```sh
+build198x crt --machine microsoft-msx1 --code game.bin --load-address 16448 -o game.rom
+build198x crt --machine microsoft-msx1 --basic game.bas -o game.rom
+```
+
+This makes a cartridge that starts when the MSX is turned on, as a `.rom` for an
+emulator or an EPROM.
+
+With `--code`, the program runs from the cartridge's ROM, so assemble it to lie
+within 16448–49151 (`$4040`–`$BFFF`) and keep its variables in RAM, from 49152
+(`$C000`) up. The cartridge is 16K if the program ends by 32767 (`$7FFF`), and
+otherwise 32K. The tool adds a header, and a start-up that switches in the second
+half of a 32K one. A program that loads at 16384 (`$4000`) with its own `AB`
+header is used as it is.
+
+With `--basic`, the MSX runs the listing from the cartridge. It can be up to
+16,367 bytes once stored, and sits in the second half of a 32K cartridge. Some
+machines leave their start-up message on the screen, so begin with `CLS` or
+`SCREEN`.
 
 ## C64 disks
 
