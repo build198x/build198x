@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0](https://github.com/build198x/build198x/compare/build198x-v0.13.0...build198x-v0.14.0) - 2026-12-26
+
+### Added
+
+- put MSX programs and BASIC listings on a cartridge
+- make an MSX disk that starts by itself
+- show a loading screen from an MSX tape
+- put MSX programs and BASIC listings on tape
+
 ## [0.13.0](https://github.com/build198x/build198x/compare/build198x-v0.12.2...build198x-v0.13.0) - 2026-12-24
 
 ### Added
