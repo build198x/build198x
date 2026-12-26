@@ -22,13 +22,13 @@ pub const RAM_START: u32 = 0x8000;
 pub const RAM_END: u32 = 0xf000;
 
 /// The bytes a picture's shapes take, and its colours.
-const HALF: usize = 0x1800;
+pub(crate) const HALF: usize = 0x1800;
 
 /// Where the shapes, the table of which shape goes where, and the colours sit
 /// in video RAM in SCREEN 2.
-const SHAPES: usize = 0;
-const NAMES: usize = 0x1800;
-const COLOURS: usize = 0x2000;
+pub(crate) const SHAPES: usize = 0;
+pub(crate) const NAMES: usize = 0x1800;
+pub(crate) const COLOURS: usize = 0x2000;
 
 /// Video RAM up to the end of the colours, and all of it.
 const VRAM_LENGTHS: [usize; 2] = [COLOURS + HALF, 0x4000];
@@ -108,26 +108,13 @@ pub struct Built {
 /// outside the program, a name the tape can't hold, and a picture that isn't
 /// SCREEN 2's.
 pub fn build(options: &Options<'_>) -> Result<Built, Error> {
-    let length = options.code.len();
-    if length == 0 {
-        return Err(Error::input(0, "the CODE is empty"));
-    }
-    let load = u32::from(options.load_address);
-    let end = load.saturating_add(u32::try_from(length).unwrap_or(u32::MAX));
-    if load < RAM_START || end > RAM_END {
-        return Err(Error::build(format!(
-            "{length} bytes of CODE at {load} end at {}; an MSX program loaded from tape must lie within {RAM_START}–{}",
-            end - 1,
-            RAM_END - 1
-        )));
-    }
-    let entry = options.entry.unwrap_or(options.load_address);
-    if u32::from(entry) < load || u32::from(entry) >= end {
-        return Err(Error::argument(format!(
-            "entry {entry} is outside the CODE, which occupies {load}–{}",
-            end - 1
-        )));
-    }
+    let entry = check_code(
+        options.code,
+        options.load_address,
+        options.entry,
+        RAM_END,
+        "tape",
+    )?;
     if options.name.len() > NAME_LENGTH || options.name != tape_name(options.name) {
         return Err(Error::argument(format!(
             "tape name `{}` must be up to {NAME_LENGTH} plain ASCII characters, without quotes",
@@ -163,14 +150,50 @@ pub fn build(options: &Options<'_>) -> Result<Built, Error> {
     })
 }
 
+/// Check that a program lies between [`RAM_START`] and `ram_end`, and return
+/// where it starts.
+pub(crate) fn check_code(
+    code: &[u8],
+    load_address: u16,
+    entry: Option<u16>,
+    ram_end: u32,
+    medium: &str,
+) -> Result<u16, Error> {
+    let length = code.len();
+    if length == 0 {
+        return Err(Error::input(0, "the CODE is empty"));
+    }
+    let load = u32::from(load_address);
+    let end = load.saturating_add(u32::try_from(length).unwrap_or(u32::MAX));
+    if load < RAM_START || end > ram_end {
+        return Err(Error::build(format!(
+            "{length} bytes of CODE at {load} end at {}; an MSX program loaded from {medium} must lie within {RAM_START}–{}",
+            end - 1,
+            ram_end - 1
+        )));
+    }
+    let entry = entry.unwrap_or(load_address);
+    if u32::from(entry) < load || u32::from(entry) >= end {
+        return Err(Error::argument(format!(
+            "entry {entry} is outside the CODE, which occupies {load}–{}",
+            end - 1
+        )));
+    }
+    Ok(entry)
+}
+
+/// The BASIC that sets the border's colour, if one was asked for.
+pub(crate) fn border_line(border: Option<u8>) -> Result<Option<String>, Error> {
+    match border {
+        None => Ok(None),
+        Some(colour @ 0..=15) => Ok(Some(format!("COLOR ,,{colour}"))),
+        Some(colour) => Err(Error::argument(format!("colour {colour} is not 0–15"))),
+    }
+}
+
 /// The BASIC program that shows the picture and starts the program.
 fn loader(border: Option<u8>) -> Result<String, Error> {
-    let mut lines = Vec::new();
-    match border {
-        None => {}
-        Some(colour @ 0..=15) => lines.push(format!("COLOR ,,{colour}")),
-        Some(colour) => return Err(Error::argument(format!("colour {colour} is not 0–15"))),
-    }
+    let mut lines: Vec<String> = border_line(border)?.into_iter().collect();
     lines.push("SCREEN 2".to_owned());
     lines.extend(std::iter::repeat_n("BLOAD\"CAS:\",R".to_owned(), 3));
     Ok((lines.iter().zip(1..))
@@ -179,7 +202,7 @@ fn loader(border: Option<u8>) -> Result<String, Error> {
 }
 
 /// The shapes and colours of a picture.
-fn picture(data: &[u8]) -> Result<[&[u8]; 2], Error> {
+pub(crate) fn picture(data: &[u8]) -> Result<[&[u8]; 2], Error> {
     // BSAVE's header: a mark, then the first, last and start addresses.
     let body = match data {
         [0xfe, 0, 0, end_low, end_high, _, _, body @ ..]

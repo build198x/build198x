@@ -51,6 +51,7 @@ dependencies = [
  "format198x-commodore-c64-tap",
  "format198x-commodore-cassette",
  "format198x-commodore-vic-20-crt",
+ "format198x-fat12",
  "format198x-microsoft-msx-bas",
  "format198x-microsoft-msx-cassette",
  "format198x-nintendo-nes-tiles",
@@ -303,6 +304,12 @@ name = "format198x-deflate"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "296666a556d220264342f3ffe23cc319132922e15d5853079c1c27ae76ca4ad6"
+
+[[package]]
+name = "format198x-fat12"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31f1426aaf1707f27f9c75776f31dc21e6627b6729a2c28763a381148d87550f"
 
 [[package]]
 name = "format198x-microsoft-msx-bas"

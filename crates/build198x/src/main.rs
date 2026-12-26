@@ -96,6 +96,7 @@ mod crt_cli;
 mod d64_cli;
 mod dfs_cli;
 mod hdf_cli;
+mod msxdos_cli;
 mod tiles_cli;
 
 /// Monotonic counter making temp-file names unique within the process.
@@ -147,6 +148,7 @@ fn main() -> ExitCode {
             "beeper" => beeper_command(rest),
             "adf" => adf_command(rest),
             "amsdos" => amsdos_cli::command(rest),
+            "msxdos" => msxdos_cli::command(rest),
             "crt" => crt_cli::command(rest),
             "d64" => d64_cli::command(rest),
             "dfs" => dfs_cli::command(rest),
@@ -2418,6 +2420,7 @@ fn top_usage() -> String {
          \x20 {name} d64 --code <game.prg> | --basic <in.bas> -o <out.d64>\n\
          \x20 {name} crt --code <game.prg> -o <out.crt>\n\
          \x20 {name} amsdos --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.dsk>\n\
+         \x20 {name} msxdos --code <code.bin> --load-address <decimal> | --basic <in.bas> -o <out.dsk>\n\
          \x20 {name} tape --machine <id> --code <code.bin> --load-address <decimal> -o <out.tap> [--screen <s.scr>] [--basic <loader.bas>]\n\
          \x20 {name} --version\n\
          \x20 {name} --help\n\n\

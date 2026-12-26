@@ -227,8 +227,9 @@ whole number of samples at both speeds.
 
 The program must lie within `$8000`–`$EFFF`. The top is a round figure just
 below BASIC's stack, which reached `$F062` at its lowest while three machines
-loaded a tape. A disc system lowers it further, by an amount that depends on the
-machine, so the README says so and the tool doesn't guess.
+loaded a tape. A disc system lowers it further. The tool can't tell whether a
+machine has one, so it allows the full range, and the README gives the
+[MSX disk](demand-gate-msxdos.md)'s lower limit.
 
 Checked in MAME with the machines' own ROMs. A program filling all 28 KB arrived
 with every byte correct on a Toshiba HX-10 at 1200 and 2400 baud, and on a Sony

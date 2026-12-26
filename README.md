@@ -15,6 +15,7 @@ build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a 
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
+build198x msxdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an MSX disk that starts itself
 build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 or VIC-20 disk
 build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64 or VIC-20 cartridge
 ```
@@ -40,6 +41,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
 
 **`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
+
+**`msxdos`** — masters an MSX disk that starts a machine-code or BASIC program when the machine is turned on. See [MSX disks](#msx-disks).
 
 **`plus3`** — masters a Spectrum +3 disk whose machine-code program the **Loader** menu option starts, with an optional loading screen. See [Standard Spectrum +3 disks](#standard-spectrum-3-disks).
 
@@ -452,7 +455,7 @@ sound itself, to play into a real machine or record on a cassette. Keep it as a
 
 The program must lie within 32768–61439 (`$8000`–`$EFFF`), and from 49152
 (`$C000`) if it is to run on a machine with 16 KB. A disc system takes memory
-from the top of that, so leave more room if the machine has one. `--entry` starts
+from the top of that, so end by 56063 (`$DAFF`) if the machine has one. `--entry` starts
 the program somewhere other than its first byte.
 
 `--screen` adds a loading screen, and a BASIC loader that shows it. Start that
@@ -473,6 +476,27 @@ of tape at 1200 baud.
 A `.wav` runs at 1200 baud, which every MSX and tape deck can read: 8 KB takes
 about a minute and a half. `--speed 2400` halves that, but not every deck can
 keep up.
+
+## MSX disks
+
+```sh
+build198x msxdos --code game.bin --load-address 36864 -o game.dsk
+build198x msxdos --basic game.bas -o game.dsk
+```
+
+Put the disk in, turn the MSX on, and the program starts. `--code` takes an
+assembled program, and `--basic` a numbered listing, which must pass the lint
+rules above. `--ascii` stores the listing as plain text.
+
+`--screen` and `--border` add a loading screen to a machine-code program, as they
+do for an [MSX tape](#msx-tapes).
+
+The disk system takes memory from the top, so a program must lie within
+32768–56063 (`$8000`–`$DAFF`). That is about 5 KB less than a tape allows. The
+picture takes none of it.
+
+The image is one side of 80 tracks: 360 KB, which every 3.5-inch MSX drive reads.
+`--sides 2` makes a 720 KB disk for a double-sided drive.
 
 ## C64 disks
 
