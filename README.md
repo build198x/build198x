@@ -455,6 +455,21 @@ The program must lie within 32768–61439 (`$8000`–`$EFFF`), and from 49152
 from the top of that, so leave more room if the machine has one. `--entry` starts
 the program somewhere other than its first byte.
 
+`--screen` adds a loading screen, and a BASIC loader that shows it. Start that
+tape with `RUN"CAS:"`:
+
+```sh
+build198x tape --machine microsoft-msx1 --code game.bin --load-address 36864 \
+  --screen title.sc2 --border 1 -o game.wav
+```
+
+The picture is for SCREEN 2: the `.sc2` file MSX drawing programs save, the same
+video memory without its header, or 6,144 bytes of shapes then 6,144 of colours.
+Sprites in it aren't shown. `--border` sets the border's colour, from 0 to 15. The
+shapes appear first, then the colours, and the picture stays up until the program
+changes it. It takes no memory from the program, and adds about two and a half minutes
+of tape at 1200 baud.
+
 A `.wav` runs at 1200 baud, which every MSX and tape deck can read: 8 KB takes
 about a minute and a half. `--speed 2400` halves that, but not every deck can
 keep up.

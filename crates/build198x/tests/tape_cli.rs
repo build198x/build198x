@@ -698,12 +698,28 @@ fn an_msx_tape_is_an_image_or_sound() {
     assert_eq!(&f.read("slow.wav")[..4], b"RIFF");
     assert_ne!(f.read("slow.wav"), f.read("fast.wav"));
 
+    std::fs::write(f.0.join("p.sc2"), [0x55; 12288]).expect("picture");
+    let picture = ["-o", "picture.cas", "--screen", "p.sc2", "--border", "1"];
+    let out = msx(&picture);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(report.contains("loading screen, CODE 6 bytes"), "{report}");
+    assert!(report.contains("start it with RUN\"CAS:\""), "{report}");
+    let tape = f.read("picture.cas");
+    let marks = tape.chunks(8).filter(|c| *c == &want[..8]).count();
+    assert_eq!(marks, 8, "four files of two records");
+
     for (extra, wanted) in [
         (vec!["-o", "x.tap"], ".cas or .wav"),
         (vec!["-o", "x.cas", "--speed", "1200"], "has no speed"),
         (vec!["-o", "x.wav", "--speed", "1000"], "1200 or 2400"),
         (vec!["-o", "x.cas", "--name", "TOOLONG"], "up to 6"),
-        (vec!["-o", "x.cas", "--border", "1"], "--border is not"),
+        (vec!["-o", "x.cas", "--border", "1"], "needs --screen"),
+        (
+            vec!["-o", "x.cas", "--screen", "p.sc2", "--border", "16"],
+            "0..15",
+        ),
+        (vec!["-o", "x.cas", "--palette", "1"], "--palette is not"),
         (vec!["-o", "x.cas", "--basic", "a.bas"], "build198x basic"),
     ] {
         let out = msx(&extra);
