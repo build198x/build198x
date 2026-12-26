@@ -47,7 +47,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, or an 8K VIC-20 one. See [C64 cartridges](#c64-cartridges) and [VIC-20 media](#vic-20-media).
 
-**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 or VIC-20 `.prg` or `.tap` tape, a BBC Micro `.uef` tape, or an Amstrad CPC `.cdt` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
+**`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 or VIC-20 `.prg` or `.tap` tape, a BBC Micro `.uef` tape, an Amstrad CPC `.cdt` tape, or an MSX `.cas` or `.wav` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
 **`tape`** — masters a program onto a tape for the named machine. On the ZX Spectrum (`--machine sinclair-zx-spectrum`) that is a `.tap` of an auto-running BASIC loader, a SCREEN$ and the CODE, the commercial cassette shape of 1983–84. The loader is generated, so the tool can check that the CODE fits the model, that the entry lies inside it, and that it sits high enough for the loader to `CLEAR` and `LOAD` beneath it. `--basic` uses your own loader instead, and `--screen` your own art (a built-in test card stands in until there is some). On the Spectrum, a program that is only itself on tape is Asm198x's to frame; the moment a second artifact joins it, the tape is mastered here. First consumer: Meteor Storm's tape, which `build198x tape --basic` reproduces byte for byte.
 
@@ -76,6 +76,8 @@ build198x tape --machine amstrad-cpc --code game.bin --load-address 16384 \
 ```
 
 The picture is 16,384 bytes of the CPC's own screen memory, for mode 0, 1 or 2. `--palette` gives a colour from 0 to 26 for each of the mode's inks, numbered as in BASIC, and `--border` sets the border's. The picture takes no memory from the program, and stays up until it starts. The firmware then clears the screen and resets the mode and colours. At 1000 baud the picture adds about three and a half minutes of tape, and at 2000 just under two.
+
+On the MSX (`--machine microsoft-msx1`) it writes a `.cas` or `.wav` of one machine-code file. See [MSX tapes](#msx-tapes).
 
 On the C64 (`--machine commodore-c64`) it writes a `.tap`, in the format the C64's own ROM saves. Hold SHIFT and press RUN/STOP to load and start it:
 
@@ -252,16 +254,18 @@ build198x basic hello.bas --machine commodore-c64 -o hello.prg
 build198x basic hello.bas --machine commodore-c64 -o hello.tap
 build198x basic hello.bas --machine acorn-bbc-micro -o hello.uef
 build198x basic hello.bas --machine amstrad-cpc -o hello.cdt
+build198x basic hello.bas --machine microsoft-msx1 -o hello.cas
 build198x basic lint hello.bas --machine sinclair-zx-spectrum --fix
 ```
 
 `--machine` picks the machine (`sinclair-zx-spectrum`, `commodore-c64`,
-`commodore-vic-20`, `acorn-bbc-micro` or `amstrad-cpc`); the
+`commodore-vic-20`, `acorn-bbc-micro`, `amstrad-cpc` or `microsoft-msx1`); the
 BASIC dialect and the output container follow from it — a `.tap` (ROM header
 plus data block, auto-running from the program's first line) for the
 Spectrum, a `.prg` at `$0801` or a `.tap` tape for the C64, the same for the VIC-20 at
 the address its [RAM](#vic-20-media) sets, a `.uef` tape for the BBC Micro
-(BASIC II on a Model B), a `.cdt` tape for the Amstrad CPC. An existing output is replaced
+(BASIC II on a Model B), a `.cdt` tape for the Amstrad CPC, a `.cas` or `.wav`
+tape for the MSX. An existing output is replaced
 only with `--force`; a Makefile rule can start with `rm -f $@` instead.
 
 A BBC Micro tape holds the same file BASIC's own `SAVE` would write. It can't
@@ -281,6 +285,14 @@ each line as if it were typed. `--dialect` picks the BASIC: `1.0`, the default, 
 CPC464's and runs on every model; `1.1` adds the keywords of the 664 and 6128,
 such as `FRAME` and `FILL`. BASIC 1.0 takes those words for variables, so build
 a program that uses them with `--dialect 1.1`.
+
+An MSX tape holds the file `CSAVE"name"` would write. Type `CLOAD` to load it,
+then `RUN`. With `--ascii` it holds the text `SAVE"CAS:name"` would write, which
+`RUN"CAS:"` loads and starts in one go. Names are up to six characters. The
+output's extension picks a `.cas` image for emulators or a `.wav` to
+[play into a real machine](#msx-tapes). Strings and remarks can use the
+characters on MSXs sold in most of Europe, such as `£`, `é` and `♥`; Japanese,
+Korean and Brazilian machines show others in their place.
 
 **The listed form.** A source file is written exactly as the machine's own
 `LIST` command would display it, line by line. That is the binding rule (see
@@ -425,6 +437,27 @@ The picture takes none of it.
 
 The image is one side of 40 tracks in the CPC's data format, with 178 KB for
 files.
+
+## MSX tapes
+
+```sh
+build198x tape --machine microsoft-msx1 --code game.bin --load-address 36864 -o game.cas
+build198x tape --machine microsoft-msx1 --code game.bin --load-address 36864 -o game.wav
+```
+
+This writes one machine-code file, as the MSX's own `BSAVE` does. Type
+`BLOAD"CAS:",R` to load and start it. A `.cas` is for emulators. A `.wav` is the
+sound itself, to play into a real machine or record on a cassette. Keep it as a
+`.wav`: shrinking it to an MP3 can damage the waves the machine listens for.
+
+The program must lie within 32768–61439 (`$8000`–`$EFFF`), and from 49152
+(`$C000`) if it is to run on a machine with 16 KB. A disc system takes memory
+from the top of that, so leave more room if the machine has one. `--entry` starts
+the program somewhere other than its first byte.
+
+A `.wav` runs at 1200 baud, which every MSX and tape deck can read: 8 KB takes
+about a minute and a half. `--speed 2400` halves that, but not every deck can
+keep up.
 
 ## C64 disks
 

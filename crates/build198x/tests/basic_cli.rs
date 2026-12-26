@@ -197,6 +197,41 @@ fn cpc_listing_builds_a_cdt_tape_of_either_kind() {
 }
 
 #[test]
+fn msx_listing_builds_a_tape_of_either_kind() {
+    let dir = TempDir::new("msx");
+    std::fs::write(dir.path().join("a.bas"), "10 PRINT \"£♥\"\n").expect("write listing");
+    let build = |out: &str, more: &[&str]| {
+        let mut args = vec!["basic", "a.bas", "--machine", "microsoft-msx1", "-o", out];
+        args.extend(more);
+        run_in(dir.path(), &args)
+    };
+    let tape = |out: &str| std::fs::read(dir.path().join(out)).expect("read tape");
+    let holds = |tape: &[u8], text: &[u8]| tape.windows(text.len()).any(|w| w == text);
+
+    let (code, report, err) = build("long-name.cas", &[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(report.contains("microsoft-msx1 BASIC, 1 lines"), "{report}");
+    let stored = tape("long-name.cas");
+    assert!(holds(&stored, b"\xD3\xD3long-n"));
+    assert!(holds(&stored, b"\x0D\x80\x0A\0\x91 \"\x9C\x01\x43\"\0\0\0"));
+
+    let (code, _, err) = build("text.cas", &["--ascii"]);
+    assert_eq!(code, 0, "{err}");
+    let text = tape("text.cas");
+    assert!(holds(&text, b"\xEA\xEAtext  "));
+    assert!(holds(&text, b"10 PRINT \"\x9C\x01\x43\"\r\n\x1A"));
+
+    let (code, _, err) = build("a.wav", &["--speed", "2400"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(tape("a.wav").starts_with(b"RIFF"));
+
+    let (code, _, err) = build("b.cas", &["--speed", "2400"]);
+    assert_eq!((code, err.contains("has no speed")), (2, true), "{err}");
+    let (code, _, err) = build("b.tap", &[]);
+    assert_eq!((code, err.contains(".cas or .wav")), (2, true), "{err}");
+}
+
+#[test]
 fn cpc_options_are_refused_for_other_machines() {
     let dir = TempDir::new("cpc-only");
     std::fs::write(dir.path().join("a.bas"), "10 PRINT\n").expect("write listing");

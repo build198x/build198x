@@ -3944,6 +3944,8 @@ machines:
   commodore-vic-20       the same, for the VIC-20
   amstrad-cpc            a .cdt of one machine-code file; RUN\" loads and starts it.
                          With --screen, it shows the screen first
+  microsoft-msx1         a .cas or .wav of one machine-code file; BLOAD\"CAS:\",R
+                         loads and starts it
   acorn-bbc-micro        a .uef of one machine-code file; *RUN loads and starts it.
                          With --screen, CHAIN \"\" shows the screen, then loads it
 
@@ -3964,6 +3966,10 @@ The VIC-20 takes the same options and --ram, the RAM added: none (default), 3k,
 8k, 16k or 24k. The program must lie within 4097-7679 ($1001-$1DFF), 1025-7679
 ($0401-$1DFF) with 3k, or from 4609 ($1201) to 16383, 24575 or 32767 with 8k,
 16k or 24k. The tape works only with the RAM it was made for.
+
+On the MSX the program must lie within 32768-61439 ($8000-$EFFF), or from 49152
+($C000) on a machine with 16 KB. A .cas is for emulators, and a .wav is sound
+to play into a real machine. For a BASIC listing, use `build198x basic`.
 
 On the BBC Micro it must lie within 3584-31743 (&0E00-&7BFF), between the
 system's workspace and the MODE 7 screen, or below the loading screen. For a BASIC listing, use
@@ -4004,7 +4010,11 @@ CPC options:
                            (default: the machine's own)
   --border <0-26>          the border's colour while it loads
                            (default: the machine's own)
-  --speed 1000|2000        baud; 2000 halves the wait (default: 1000)";
+  --speed 1000|2000        baud; 2000 halves the wait (default: 1000)
+
+MSX options:
+  --speed 1200|2400        baud, for a .wav only; 2400 halves the wait, but not
+                           every tape deck can keep up (default: 1200)";
 
 /// `build198x tape --machine <id>` — master a program onto a tape, with a
 /// loader if it has a loading screen.
@@ -4149,6 +4159,34 @@ fn tape_command(args: &[String]) -> ExitCode {
             },
         };
     }
+    if machine == Some("microsoft-msx1") {
+        let others = [
+            ("--screen", screen),
+            ("--basic", basic),
+            ("--model", model),
+            ("--code-name", code_name),
+            ("--screen-name", screen_name),
+            ("--border", border),
+            ("--paper", paper),
+            ("--ink", ink),
+            ("--screen-mode", screen_mode),
+            ("--palette", palette),
+        ];
+        return match others.iter().find(|(_, given)| given.is_some()) {
+            Some(("--basic", _)) => fail(
+                "for an MSX listing, use `build198x basic` with -o <out.cas>",
+                exit::USAGE,
+            ),
+            Some((flag, _)) => fail(&format!("{flag} is not for the MSX"), exit::USAGE),
+            None => match msx_tape(code, load, entry, output, name, speed, force, fmt) {
+                Ok(report) => {
+                    println!("{report}");
+                    ExitCode::SUCCESS
+                }
+                Err((message, code)) => fail(&message, code),
+            },
+        };
+    }
     let (Some(machine), Some(code), Some(load), Some(output)) = (machine, code, load, output)
     else {
         return fail(
@@ -4215,7 +4253,7 @@ fn tape_command(args: &[String]) -> ExitCode {
                 );
             }
             if speed.is_some() {
-                return fail("--speed is for the Amstrad CPC", exit::USAGE);
+                return fail("--speed is for the Amstrad CPC and MSX", exit::USAGE);
             }
             let screen = match bbc_screen_options(screen, screen_mode, palette) {
                 Ok(screen) => screen,
@@ -4237,7 +4275,7 @@ fn tape_command(args: &[String]) -> ExitCode {
         return cpc_tape(code, load, entry, output, name, speed, screen, force, fmt);
     }
     if speed.is_some() {
-        return fail("--speed is for the Amstrad CPC", exit::USAGE);
+        return fail("--speed is for the Amstrad CPC and MSX", exit::USAGE);
     }
     // Outside its extra banks a 128K has a 48K's memory.
     let model_id = model.unwrap_or("48k");
@@ -4592,6 +4630,7 @@ fn check_master_output(
             "dsk" => "output must have a .dsk extension",
             "d64" => "output must have a .d64 extension",
             "crt" => "output must have a .crt extension",
+            "cas" => "output must have a .cas or .wav extension",
             _ => "output must have a .tap extension",
         };
         return Err((message, exit::USAGE));
@@ -4791,10 +4830,11 @@ fn bbc_tape(
 }
 
 /// `build198x basic <in.bas> --machine <id> -o <out> [--name <name>]
-/// [--no-autorun] [--dialect <version>] [--ascii] [--ram <size>] [--format text|json]` —
+/// [--no-autorun] [--dialect <version>] [--ascii] [--ram <size>] [--speed <baud>]
+/// [--format text|json]` —
 /// tokenise a listing and write the file its machine loads (`.tap` for the
 /// Spectrum, `.prg` or `.tap` for the C64 and VIC-20, `.uef` for the BBC Micro,
-/// `.cdt` for the CPC).
+/// `.cdt` for the CPC, `.cas` or `.wav` for the MSX).
 ///
 /// The output is written atomically but without a clobber check: a Makefile
 /// rebuilds its outputs in place. Nothing is written when the listing fails
@@ -4815,6 +4855,7 @@ fn basic_command(args: &[String]) -> ExitCode {
     let mut dialect: Option<&String> = None;
     let mut ascii = false;
     let mut ram: Option<&String> = None;
+    let mut speed: Option<&String> = None;
     let mut force = false;
     let mut i = 0;
     while i < args.len() {
@@ -4830,7 +4871,7 @@ fn basic_command(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro or amstrad-cpc)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro, amstrad-cpc or microsoft-msx1)"
                             ));
                         }
                     },
@@ -4864,6 +4905,13 @@ fn basic_command(args: &[String]) -> ExitCode {
                 match args.get(i) {
                     Some(v) => ram = Some(v),
                     None => return basic_arg_error("--ram needs a size"),
+                }
+            }
+            "--speed" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => speed = Some(v),
+                    None => return basic_arg_error("--speed needs a value"),
                 }
             }
             "--no-autorun" => autorun = false,
@@ -4901,11 +4949,15 @@ fn basic_command(args: &[String]) -> ExitCode {
             None => return basic_arg_error("--ram is for the VIC-20"),
         },
     };
-    let ascii = match (ascii, machine) {
-        (false, _) => None,
+    let msx = machine == build198x::basic::Machine::MicrosoftMsx1;
+    let cpc_ascii = match (ascii, machine) {
         (true, build198x::basic::Machine::AmstradCpc(basic)) => Some(basic),
-        (true, _) => return basic_arg_error("--ascii is for the Amstrad CPC"),
+        (true, _) if !msx => return basic_arg_error("--ascii is for the Amstrad CPC and MSX"),
+        _ => None,
     };
+    if speed.is_some() && !msx {
+        return basic_arg_error("--speed is for the MSX");
+    }
     let Some(out_path) = out_path else {
         return basic_arg_error(&format!(
             "no output path given (-o <out.{}>)",
@@ -4922,14 +4974,25 @@ fn basic_command(args: &[String]) -> ExitCode {
         build198x::basic::Machine::CommodoreC64 | build198x::basic::Machine::CommodoreVic20(_)
     );
     let commodore_tape = has_tape && has_extension("tap");
-    if !commodore_tape && !has_extension(machine.extension()) {
-        let or_tape = if has_tape { " or .tap" } else { "" };
+    let sound = msx && has_extension("wav");
+    if !commodore_tape && !sound && !has_extension(machine.extension()) {
+        let or_tape = if has_tape {
+            " or .tap"
+        } else if msx {
+            " or .wav"
+        } else {
+            ""
+        };
         return basic_arg_error(&format!(
             "{out_path}: {} builds a .{}{or_tape} file",
             machine.id(),
             machine.extension()
         ));
     }
+    let image = match msx_image(out, speed.map(String::as_str)) {
+        Ok(image) => image,
+        Err(e) => return basic_arg_error(e),
+    };
 
     let source = match std::fs::read_to_string(in_path) {
         Ok(s) => s,
@@ -4973,7 +5036,8 @@ fn basic_command(args: &[String]) -> ExitCode {
             .unwrap_or_default()
     });
 
-    let built = match ascii {
+    let built = match cpc_ascii {
+        _ if msx => build198x::basic::build_msx(&source, &name, ascii, image),
         Some(basic) => build198x::basic::build_ascii(basic, &source, &name),
         None if commodore_tape => match machine {
             build198x::basic::Machine::CommodoreVic20(memory) => {
@@ -5023,6 +5087,90 @@ fn basic_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The MSX tape image an output path and `--speed` ask for.
+fn msx_image(
+    out: &Path,
+    speed: Option<&str>,
+) -> Result<build198x::tape::microsoft_msx1::Image, &'static str> {
+    use build198x::tape::microsoft_msx1::{Image, Speed, speed_from_id};
+    let wav = (out.extension()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+    match (wav, speed) {
+        (true, None) => Ok(Image::Wav(Speed::default())),
+        (true, Some(id)) => speed_from_id(id)
+            .map(Image::Wav)
+            .ok_or("--speed must be 1200 or 2400"),
+        (false, None) => Ok(Image::Cas),
+        (false, Some(_)) => Err("--speed is for a .wav: a .cas has no speed"),
+    }
+}
+
+/// The MSX half of `build198x tape`: one machine-code file.
+#[allow(clippy::too_many_arguments)]
+fn msx_tape(
+    code: Option<&str>,
+    load: Option<&str>,
+    entry: Option<&str>,
+    output: Option<&str>,
+    name: Option<&str>,
+    speed: Option<&str>,
+    force: bool,
+    fmt: AdfFormat,
+) -> Result<String, (String, u8)> {
+    use build198x::tape::microsoft_msx1::{Image, Options, build, tape_name};
+    let usage = |message: String| (message, exit::USAGE);
+    let (Some(path), Some(load), Some(output)) = (code, load, output) else {
+        return Err(usage(format!(
+            "--machine, --code, --load-address and -o are required\n\n{TAPE_USAGE}"
+        )));
+    };
+    let address = |flag: &str, value: &str| {
+        (value.parse::<u16>()).map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
+    };
+    let load_address = address("--load-address", load)?;
+    let entry = entry.map(|v| address("--entry", v)).transpose()?;
+    let out = Path::new(output);
+    let image = msx_image(out, speed).map_err(|m| usage(m.to_owned()))?;
+    let extension = match image {
+        Image::Cas => "cas",
+        Image::Wav(_) => "wav",
+    };
+    check_master_output(out, extension, &[path], force)
+        .map_err(|(message, code)| (message.to_owned(), code))?;
+    let payload =
+        std::fs::read(path).map_err(|e| (format!("cannot read {path}: {e}"), exit::INPUT))?;
+    // A name taken from the file is made to fit; one asked for is not.
+    let stem = (out.file_stem()).map_or_else(String::new, |s| tape_name(&s.to_string_lossy()));
+    let name = name.unwrap_or(&stem);
+    let built = build(&Options {
+        code: &payload,
+        load_address,
+        entry,
+        name,
+        image,
+    })
+    .map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    write_atomic(out, &built.bytes).map_err(|e| (e.to_string(), exit::OUTPUT))?;
+    let baud = match image {
+        Image::Cas => None,
+        Image::Wav(speed) => Some(speed.baud()),
+    };
+    let (bytes, length, entry) = (built.bytes.len(), payload.len(), built.entry);
+    Ok(if fmt == AdfFormat::Json {
+        format!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"microsoft-msx1\",\"format\":\"microsoft-msx-{extension}\",\"bytes\":{bytes},\"name\":\"{}\",\"baud\":{},\"code_length\":{length},\"load_address\":{load_address},\"entry\":{entry}}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            json_escape(name),
+            baud.map_or_else(|| "null".to_owned(), |b| b.to_string()),
+        )
+    } else {
+        let baud = baud.map_or_else(String::new, |b| format!(" ({b} baud)"));
+        format!(
+            "{output}: {bytes} bytes; \"{name}\", CODE {length} bytes at {load_address}, started at {entry}; start it with BLOAD\"CAS:\",R{baud}"
+        )
+    })
+}
+
 /// The machine with the BASIC `--dialect` picks, or what is wrong with it.
 fn basic_dialect(
     machine: build198x::basic::Machine,
@@ -5070,7 +5218,7 @@ fn basic_lint(args: &[String]) -> ExitCode {
                         Some(m) => machine = Some(m),
                         None => {
                             return basic_lint_arg_error(&format!(
-                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro or amstrad-cpc)"
+                                "unknown machine `{v}` (use sinclair-zx-spectrum, commodore-c64, commodore-vic-20, acorn-bbc-micro, amstrad-cpc or microsoft-msx1)"
                             ));
                         }
                     },
@@ -5231,7 +5379,7 @@ fn basic_lint_usage() -> String {
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
          \x20                        commodore-vic-20 | acorn-bbc-micro |\n\
-         \x20                        amstrad-cpc (required)\n\
+         \x20                        amstrad-cpc | microsoft-msx1 (required)\n\
          \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default) or 1.1\n\
          \x20 --fix                  rewrite each listing to its listed form (mends\n\
          \x20                        listing-form and stored-space), then report\n\
@@ -5309,20 +5457,23 @@ fn basic_usage() -> String {
          options:\n\
          \x20 --machine <id>         sinclair-zx-spectrum | commodore-c64 |\n\
          \x20                        commodore-vic-20 | acorn-bbc-micro |\n\
-         \x20                        amstrad-cpc (required)\n\
+         \x20                        amstrad-cpc | microsoft-msx1 (required)\n\
          \x20 -o, --output <path>    the file to write (required): .tap for the\n\
          \x20                        Spectrum, .prg or a .tap tape for the C64 and\n\
          \x20                        VIC-20,\n\
-         \x20                        .uef for the BBC Micro, .cdt for the CPC\n\
+         \x20                        .uef for the BBC Micro, .cdt for the CPC,\n\
+         \x20                        .cas for the MSX, or .wav to play into one\n\
          \x20 --name <name>          tape header name (default: the -o file stem),\n\
-         \x20                        cut to 10 characters, or 16 on the CPC and\n\
-         \x20                        Commodores; a .prg has none\n\
+         \x20                        cut to 10 characters, 16 on the CPC and\n\
+         \x20                        Commodores, or 6 on the MSX; a .prg has none\n\
          \x20 --ram <size>           RAM added to the VIC-20: none (default), 3k, 8k,\n\
          \x20                        16k or 24k; it decides where the program goes\n\
          \x20 --dialect <version>    Amstrad CPC BASIC: 1.0 (default), which every\n\
          \x20                        model runs, or 1.1 for the 664 and 6128\n\
          \x20 --ascii                write the listing as plain text, as\n\
-         \x20                        SAVE\"name\",A does (Amstrad CPC)\n\
+         \x20                        SAVE\"name\",A does (Amstrad CPC), or\n\
+         \x20                        SAVE\"CAS:name\" (MSX)\n\
+         \x20 --speed <1200|2400>    baud, for an MSX .wav (default 1200)\n\
          \x20 --no-autorun           write a tape that loads without running\n\
          \x20                        (Spectrum; default: run from the first line)\n\
          \x20 --force                replace an existing output (refused without it)\n\

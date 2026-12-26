@@ -129,9 +129,9 @@ fn usage_errors_exit_2_and_write_nothing() {
     assert_eq!(no_machine.status.code(), Some(2));
     assert!(stderr(&no_machine).contains("--machine"));
 
-    let msx = f.run(&[
+    let unknown = f.run(&[
         "--machine",
-        "microsoft-msx1",
+        "nintendo-nes",
         "--code",
         "code.bin",
         "--load-address",
@@ -139,8 +139,8 @@ fn usage_errors_exit_2_and_write_nothing() {
         "-o",
         "out.tap",
     ]);
-    assert_eq!(msx.status.code(), Some(2));
-    assert!(stderr(&msx).contains("no tape master for `microsoft-msx1`"));
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(stderr(&unknown).contains("no tape master for `nintendo-nes`"));
 
     std::fs::write(f.0.join("loader.bas"), "  10 STOP\n").expect("loader");
     for extra in [
@@ -663,4 +663,52 @@ fn a_vic_20_tape_is_made_for_the_ram_it_is_told() {
     let c64 = c64(&f, &["--code", "game.prg", "--ram", "8k", "--force"]);
     assert_eq!(c64.status.code(), Some(2));
     assert!(stderr(&c64).contains("--ram is for the VIC-20"));
+}
+
+#[test]
+fn an_msx_tape_is_an_image_or_sound() {
+    let f = Fixture::new("msx");
+    let msx = |extra: &[&str]| {
+        let mut args = vec!["--machine", "microsoft-msx1", "--code", "code.bin"];
+        args.extend(["--load-address", "36864"]);
+        args.extend_from_slice(extra);
+        f.run(&args)
+    };
+    let out = msx(&["-o", "my game.cas", "--entry", "36866"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(report.contains("\"my gam\", CODE 6 bytes at 36864, started at 36866"));
+    let mut want = b"\x1F\xA6\xDE\xBA\xCC\x13\x7D\x74".to_vec();
+    want.extend([0xD0; 10]);
+    want.extend(b"my gam\x1F\xA6\xDE\xBA\xCC\x13\x7D\x74");
+    // First, last and start addresses, then the bytes.
+    want.extend([0x00, 0x90, 0x05, 0x90, 0x02, 0x90]);
+    want.extend([0x3e, 0x02, 0xd3, 0xfe, 0x18, 0xfe]);
+    assert_eq!(f.read("my game.cas"), want);
+
+    let out = msx(&["-o", "slow.wav", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let report = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        report.contains("\"format\":\"microsoft-msx-wav\""),
+        "{report}"
+    );
+    assert!(report.contains("\"baud\":1200"), "{report}");
+    assert!(msx(&["-o", "fast.wav", "--speed", "2400"]).status.success());
+    assert_eq!(&f.read("slow.wav")[..4], b"RIFF");
+    assert_ne!(f.read("slow.wav"), f.read("fast.wav"));
+
+    for (extra, wanted) in [
+        (vec!["-o", "x.tap"], ".cas or .wav"),
+        (vec!["-o", "x.cas", "--speed", "1200"], "has no speed"),
+        (vec!["-o", "x.wav", "--speed", "1000"], "1200 or 2400"),
+        (vec!["-o", "x.cas", "--name", "TOOLONG"], "up to 6"),
+        (vec!["-o", "x.cas", "--border", "1"], "--border is not"),
+        (vec!["-o", "x.cas", "--basic", "a.bas"], "build198x basic"),
+    ] {
+        let out = msx(&extra);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        assert!(stderr(&out).contains(wanted), "{}", stderr(&out));
+        assert!(!f.exists(extra[1]));
+    }
 }
