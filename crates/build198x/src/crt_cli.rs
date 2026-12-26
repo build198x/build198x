@@ -1,9 +1,9 @@
-//! `build198x crt`: a C64 or VIC-20 cartridge that starts at power-on.
+//! `build198x crt`: a C64, VIC-20 or MSX cartridge that starts at power-on.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use build198x::crt::{NAME_LENGTH, VicFormat, build, build_vic_20};
+use build198x::crt::{NAME_LENGTH, VicFormat, build, build_msx, build_msx_basic, build_vic_20};
 
 use crate::d64_cli::{check_load_address, split_load_address};
 use crate::{
@@ -11,11 +11,12 @@ use crate::{
     write_atomic,
 };
 
-const USAGE: &str = "build198x crt — master a C64 or VIC-20 cartridge that starts at power-on
+const USAGE: &str = "build198x crt — master a C64, VIC-20 or MSX cartridge that starts at power-on
 
 usage:
   build198x crt --code <game.prg> -o <out.crt> [options]
   build198x crt --code <game.bin> --load-address <decimal> -o <out.crt> [options]
+  build198x crt --machine microsoft-msx1 --basic <listing.bas> -o <out.rom> [options]
 
 The cartridge is a plain 8K or 16K one, whichever the program needs. The
 program runs from the cartridge's ROM, so it must be assembled to lie within
@@ -31,13 +32,19 @@ program must lie within 40992-49151 ($A020-$BFFF), or start at 40960 ($A000)
 with its own A0CBM header. An output named .a0 or .rom is the ROM alone, for
 MAME or an EPROM.
 
+For an MSX, give --machine microsoft-msx1 and an output named .rom. The
+cartridge is 16K or 32K, whichever the program needs, and the program must lie
+within 16448-49151 ($4040-$BFFF), or start at 16384 ($4000) with its own AB
+header. With --basic instead, the MSX runs a BASIC listing from the cartridge.
+
 options:
-  --machine <id>           commodore-c64 (default) or commodore-vic-20
+  --machine <id>           commodore-c64 (default), commodore-vic-20 or
+                           microsoft-msx1
   --load-address <decimal> where a raw file loads; a .prg says so itself
   --entry <decimal>        address the program starts at (default: the load
                            address)
   --name <name>            the name stored in the file, up to 32 characters
-                           (default: the output file's stem)
+                           (default: the output file's stem); a .rom has none
   --format text|json       report format (default: text)
   --force                  replace an existing output file";
 
@@ -58,7 +65,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
     let usage = |message: String| (message, exit::USAGE);
     let (format, args) = adf_take_format(args).map_err(usage)?;
     let (mut code, mut load, mut entry, mut output, mut name) = (None, None, None, None, None);
-    let (mut machine, mut force) = (None, false);
+    let (mut machine, mut basic, mut force) = (None, None, false);
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
         let target = match flag {
@@ -69,6 +76,7 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             }
             "--machine" => &mut machine,
             "--code" => &mut code,
+            "--basic" => &mut basic,
             "--load-address" => &mut load,
             "--entry" => &mut entry,
             "-o" | "--output" => &mut output,
@@ -82,22 +90,34 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             return Err(usage(format!("{flag} given twice")));
         }
     }
-    let (Some(code), Some(output)) = (code, output) else {
-        return Err(usage(format!("--code and -o are required\n\n{USAGE}")));
+    let Some(output) = output else {
+        return Err(usage(format!("-o is required\n\n{USAGE}")));
     };
     let machine = machine.unwrap_or("commodore-c64");
     let vic_20 = match machine {
         "commodore-c64" => false,
         "commodore-vic-20" => true,
+        "microsoft-msx1" => {
+            if name.is_some() {
+                return Err(usage(
+                    "--name goes in a .crt; an MSX .rom has none".to_owned(),
+                ));
+            }
+            return msx(code, basic, (load, entry), output, force, format);
+        }
         other => {
             return Err(usage(format!(
-                "unknown machine `{other}` (use commodore-c64 or commodore-vic-20)"
+                "unknown machine `{other}` (use commodore-c64, commodore-vic-20 or microsoft-msx1)"
             )));
         }
     };
-    let address = |flag: &str, value: Option<&str>| {
-        (value.map(str::parse::<u16>).transpose())
-            .map_err(|_| usage(format!("{flag} must be decimal 0..65535")))
+    if basic.is_some() {
+        return Err(usage(
+            "--basic is for the MSX, which runs BASIC from a cartridge".to_owned(),
+        ));
+    }
+    let Some(code) = code else {
+        return Err(usage(format!("--code is required\n\n{USAGE}")));
     };
     let load = address("--load-address", load)?;
     let entry = address("--entry", entry)?;
@@ -166,5 +186,72 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             built.bytes.len(),
             program.len(),
         )
+    })
+}
+
+fn address(flag: &str, value: Option<&str>) -> Result<Option<u16>, (String, u8)> {
+    (value.map(str::parse::<u16>).transpose())
+        .map_err(|_| (format!("{flag} must be decimal 0..65535"), exit::USAGE))
+}
+
+/// The MSX half: the ROM of a cartridge, from a program or a BASIC listing.
+fn msx(
+    code: Option<&str>,
+    basic: Option<&str>,
+    (load, entry): (Option<&str>, Option<&str>),
+    output: &str,
+    force: bool,
+    format: AdfFormat,
+) -> Result<String, (String, u8)> {
+    let usage = |message: &str| (message.to_owned(), exit::USAGE);
+    let source = match (code, basic) {
+        (Some(path), None) => path,
+        (None, Some(_)) if load.is_some() || entry.is_some() => {
+            return Err(usage(
+                "--load-address and --entry go with --code, not --basic",
+            ));
+        }
+        (None, Some(path)) => path,
+        _ => return Err(usage("give --code or --basic")),
+    };
+    let load = address("--load-address", load)?;
+    let entry = address("--entry", entry)?;
+    if code.is_some() {
+        check_load_address(source, load).map_err(usage)?;
+    }
+    let out = Path::new(output);
+    check_master_output(out, "rom", &[source], force)
+        .map_err(|(message, code)| (message.to_owned(), code))?;
+    let payload =
+        std::fs::read(source).map_err(|e| (format!("cannot read {source}: {e}"), exit::INPUT))?;
+    let (built, what) = if basic.is_some() {
+        let listing = String::from_utf8(payload)
+            .map_err(|_| (format!("{source} is not UTF-8 text"), exit::INPUT))?;
+        (build_msx_basic(&listing), "BASIC".to_owned())
+    } else {
+        let (load_address, program) = split_load_address(source, &payload, load)?;
+        let what = format!("CODE {} bytes at {load_address}", program.len());
+        (build_msx(program, load_address, entry), what)
+    };
+    let built = built.map_err(|e| {
+        let line = if e.line > 0 {
+            format!("{source}:{}: ", e.line)
+        } else {
+            String::new()
+        };
+        (format!("{line}{}", e.message), basic_error_code(e.kind))
+    })?;
+    write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
+    Ok(if format == AdfFormat::Json {
+        let entry = (built.entry).map_or_else(|| "null".to_owned(), |entry| entry.to_string());
+        format!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"microsoft-msx1\",\"format\":\"rom\",\"bytes\":{},\"rom_size\":{},\"entry\":{entry}}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            built.bytes.len(),
+            built.rom_size,
+        )
+    } else {
+        format!("{output}: {}K cartridge; {what}", built.rom_size / 1024)
     })
 }

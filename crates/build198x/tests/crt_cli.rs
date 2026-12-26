@@ -133,3 +133,53 @@ fn a_vic_20_cartridge_is_a_crt_or_a_bare_rom() {
     assert_eq!(named.status.code(), Some(2), "a ROM has no name");
     assert_eq!(run(&["-o", "out.bin"]).status.code(), Some(2));
 }
+
+#[test]
+fn an_msx_cartridge_holds_a_program_or_a_listing() {
+    let f = Fixture::new("msx");
+    std::fs::write(f.0.join("game.bas"), "10 PRINT \"HI\"\n").expect("BASIC");
+    let run = |args: &str| {
+        Command::new(env!("CARGO_BIN_EXE_build198x"))
+            .current_dir(&f.0)
+            .args(["crt", "--machine", "microsoft-msx1"])
+            .args(args.split(' '))
+            .output()
+            .expect("run CLI")
+    };
+    let read = |name: &str| std::fs::read(f.0.join(name)).expect("file");
+    let out = run("--code code.bin --load-address 16448 -o out.rom --format json");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    for part in ["\"machine\":\"microsoft-msx1\"", "\"rom_size\":16384"] {
+        assert!(report.contains(part), "{part} in {report}");
+    }
+    assert!(read("out.rom").starts_with(b"AB\x10\x40"));
+    let out = run("--basic game.bas -o basic.rom");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("32K cartridge; BASIC"));
+    assert_eq!(read("basic.rom")[0x4008..0x400a], [0x10, 0x80]);
+
+    std::fs::write(f.0.join("keep.rom"), "keep").expect("sentinel");
+    let refused = run("--basic game.bas -o keep.rom");
+    assert_eq!(refused.status.code(), Some(5), "no --force");
+    for (args, code) in [
+        ("--code code.bin", 2),
+        ("--code code.bin --basic game.bas --load-address 16448", 2),
+        ("--code code.bin --load-address 16448 --name GAME", 2),
+        ("--code code.bin --load-address 16448 --entry 16449", 2),
+        ("--basic game.bas --entry 16448", 2),
+        ("--code code.bin --load-address 16384", 4),
+        ("--code code.bin --load-address 49152", 4),
+        ("--basic code.bin", 3),
+        ("--basic absent.bas", 3),
+    ] {
+        let out = run(&format!("{args} -o keep.rom --force"));
+        let message = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{args}: {message}");
+        assert_eq!(read("keep.rom"), b"keep", "{args}");
+    }
+    let wrong_name = run("--basic game.bas -o out.crt");
+    assert_eq!(wrong_name.status.code(), Some(2));
+    let c64 = f.run(&["--basic", "game.bas"]);
+    assert_eq!(c64.status.code(), Some(2), "only the MSX runs BASIC there");
+}

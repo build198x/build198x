@@ -11,8 +11,12 @@
 //! [`build_vic_20`] does the same for the VIC-20, whose cartridge starts at
 //! `$A000` and says `A0CBM` (*COMPUTE!'s Mapping the VIC*, 1984). Its `.crt` is
 //! `format198x-commodore-vic-20-crt`'s.
+//!
+//! [`build_msx`] and [`build_msx_basic`] make the ROM of an MSX cartridge, which
+//! starts with the letters `AB` and the addresses BASIC should start from (*The
+//! MSX Technical Data Book*, 1984).
 
-use crate::basic::Error;
+use crate::basic::{Error, Machine, lint};
 use format198x_commodore_c64_crt::{CrtCartridge, CrtChip, encode};
 use format198x_commodore_vic_20_crt as vic_crt;
 
@@ -270,6 +274,147 @@ pub fn build_vic_20(
     })
 }
 
+/// Where an MSX cartridge's ROM starts, when it holds machine code.
+pub const MSX_ROM_START: u16 = 0x4000;
+/// The lowest address an MSX program without its own header can load at.
+pub const MSX_PROGRAM_START: u16 = 0x4040;
+/// One past the end of a 16K cartridge, where the second half of a 32K one starts.
+const MSX_END_16K: u32 = 0x8000;
+const MSX_END_32K: u32 = 0xc000;
+const MSX_SIGNATURE: [u8; 2] = *b"AB";
+/// The header is 16 bytes: the signature, then the addresses of start-up code,
+/// two kinds of BASIC extension, and a stored BASIC program. Zero means none.
+const MSX_HEADER_LENGTH: usize = 16;
+/// The start-up code goes straight after the header.
+const MSX_INIT: u16 = MSX_ROM_START + MSX_HEADER_LENGTH as u16;
+
+/// The start-up for a 32K cartridge. The MSX has switched in only the half at
+/// `$4000`, so this finds which slot that is in and switches in the rest, as the
+/// Data Book shows. A jump to the program follows.
+const MSX_SECOND_HALF: [u8; 33] = [
+    0xcd, 0x38, 0x01, // CALL RSLREG: the slot in each quarter of memory
+    0x0f, 0x0f, 0xe6, 0x03, // RRCA; RRCA; AND 3: the one at $4000
+    0x4f, 0x06, 0x00, // LD C,A; LD B,0
+    0x21, 0xc1, 0xfc, // LD HL,EXPTBL
+    0x09, 0xb6, // ADD HL,BC; OR (HL): is the slot expanded?
+    0xf2, 0x2b, 0x40, // JP P,$402B: no
+    0x4f, 0x23, 0x23, 0x23, 0x23, // LD C,A; INC HL four times: to SLTTBL
+    0x7e, 0xe6, 0x0c, 0xb1, // LD A,(HL); AND 12; OR C: which part of it
+    0x26, 0x80, 0xcd, 0x24, 0x00, // $402B: LD H,$80; CALL ENASLT
+    0xfb, // EI
+];
+
+/// Make the ROM of an MSX cartridge, 16K or 32K, whichever holds the program.
+///
+/// # Errors
+/// Refuses a program outside the ROM, one below [`MSX_PROGRAM_START`] without a
+/// header, and an entry outside the program or given for one with a header.
+pub fn build_msx(code: &[u8], load_address: u16, entry: Option<u16>) -> Result<Built, Error> {
+    if code.is_empty() {
+        return Err(Error::input(0, "the CODE is empty"));
+    }
+    let load = u32::from(load_address);
+    let end = load.saturating_add(u32::try_from(code.len()).unwrap_or(u32::MAX));
+    if load < u32::from(MSX_ROM_START) || end > MSX_END_32K {
+        return Err(Error::build(format!(
+            "{} bytes of CODE at {load} end at {}; an MSX cartridge's program must lie within {MSX_ROM_START}–{}",
+            code.len(),
+            end - 1,
+            MSX_END_32K - 1
+        )));
+    }
+    let own_header = load_address == MSX_ROM_START && code.starts_with(&MSX_SIGNATURE);
+    let two_halves = end > MSX_END_16K;
+    let rom_size = if two_halves { 0x8000 } else { 0x4000 };
+    let mut rom = vec![0xff; rom_size];
+    let at = usize::from(load_address - MSX_ROM_START);
+    rom[at..at + code.len()].copy_from_slice(code);
+    let entry = start(
+        own_header,
+        (load_address, end),
+        entry,
+        MSX_PROGRAM_START,
+        "AB",
+    )?;
+    if let Some(entry) = entry {
+        let mut startup = msx_header(MSX_INIT, 0);
+        if two_halves {
+            startup.extend(MSX_SECOND_HALF);
+        }
+        startup.push(0xc3); // JP
+        startup.extend(entry.to_le_bytes());
+        rom[..startup.len()].copy_from_slice(&startup);
+    }
+    Ok(Built {
+        bytes: rom,
+        rom_size,
+        entry,
+    })
+}
+
+/// Make the ROM of an MSX cartridge that runs a BASIC listing.
+///
+/// BASIC runs from the half at `$8000`. A bare 16K ROM can't say that is where it
+/// goes, so this is a 32K one. Its first half has only a header with nothing to
+/// start, which tells an emulator that the ROM begins at `$4000`.
+///
+/// # Errors
+/// Refuses a listing that fails lint or doesn't fit.
+pub fn build_msx_basic(source: &str) -> Result<Built, Error> {
+    /// BASIC in a cartridge starts here, and a stored program needs a zero first.
+    const ROM: usize = 0x8000;
+    const TEXT: usize = ROM + MSX_HEADER_LENGTH;
+    /// Where the tokeniser places a program: BASIC's usual place in RAM.
+    const RAM: usize = 0x8001;
+
+    if let Some(first) = lint::check(Machine::MicrosoftMsx1, source)?.first() {
+        return Err(Error::input(first.line, first.message.clone()));
+    }
+    let mut program = format198x_microsoft_msx_bas::tokenise(source)?.bytes;
+    if source.lines().all(|line| line.trim().is_empty()) {
+        return Err(Error::input(0, "Enter at least one numbered BASIC line"));
+    }
+    let mut rom = vec![0xff; 0x8000];
+    let half = ROM - usize::from(MSX_ROM_START);
+    let room = rom.len() - half - MSX_HEADER_LENGTH - 1;
+    if program.len() > room {
+        return Err(Error::build(format!(
+            "the BASIC program is {} bytes; an MSX cartridge has room for {room}",
+            program.len()
+        )));
+    }
+    // Each line starts with the address of the next, and the last with zero.
+    let mut line = 0;
+    loop {
+        let next = usize::from(u16::from_le_bytes([program[line], program[line + 1]]));
+        if next == 0 {
+            break;
+        }
+        let moved = (next - RAM + TEXT + 1) as u16;
+        program[line..line + 2].copy_from_slice(&moved.to_le_bytes());
+        line = next - RAM;
+    }
+    rom[..MSX_HEADER_LENGTH].copy_from_slice(&msx_header(0, 0));
+    let mut start = msx_header(0, TEXT as u16);
+    start.push(0);
+    start.extend(program);
+    rom[half..half + start.len()].copy_from_slice(&start);
+    Ok(Built {
+        rom_size: rom.len(),
+        bytes: rom,
+        entry: None,
+    })
+}
+
+fn msx_header(init: u16, text: u16) -> Vec<u8> {
+    let mut header = MSX_SIGNATURE.to_vec();
+    for address in [init, 0, 0, text] {
+        header.extend(address.to_le_bytes());
+    }
+    header.resize(MSX_HEADER_LENGTH, 0);
+    header
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +513,62 @@ mod tests {
         assert!(make(&[], 0xa020, None, "", rom).is_err());
         assert!(make(&[0x60], 0xa020, None, "\u{e9}", rom).is_ok());
         assert!(make(&[0x60], 0xa020, None, "\u{e9}", VicFormat::Crt).is_err());
+    }
+
+    #[test]
+    fn an_msx_program_gets_a_header_and_a_jump() {
+        let built = build_msx(&[0xf3, 0x76], 0x4040, Some(0x4041)).unwrap();
+        assert_eq!(built.bytes.len(), 0x4000);
+        assert_eq!(built.bytes[..4], [b'A', b'B', 0x10, 0x40]);
+        assert_eq!(built.bytes[4..16], [0; 12]);
+        assert_eq!(built.bytes[16..19], [0xc3, 0x41, 0x40]);
+        assert_eq!(built.bytes[0x40..0x43], [0xf3, 0x76, 0xff]);
+        assert_eq!(
+            build_msx(&[0; 0x3fc0], 0x4040, None).unwrap().rom_size,
+            0x4000
+        );
+
+        let built = build_msx(&[0; 0x3fc1], 0x4040, None).unwrap();
+        assert_eq!(built.rom_size, 0x8000);
+        assert_eq!(built.bytes[16..49], MSX_SECOND_HALF);
+        // The jump inside it skips to `LD H,$80`.
+        assert_eq!(built.bytes[0x2b..0x2d], [0x26, 0x80]);
+        assert_eq!(built.bytes[49..52], [0xc3, 0x40, 0x40]);
+    }
+
+    #[test]
+    fn an_msx_program_can_bring_its_own_header() {
+        let mut code = b"AB".to_vec();
+        code.extend([0x10, 0x40, 0, 0, 0, 0, 0, 0]);
+        let built = build_msx(&code, 0x4000, None).unwrap();
+        assert_eq!(built.bytes[..code.len()], code);
+        assert_eq!(built.entry, None);
+        assert!(build_msx(&code, 0x4000, Some(0x4000)).is_err());
+        assert!(build_msx(&[0], 0x4000, None).is_err());
+        assert!(build_msx(&[0], 0x403f, None).is_err());
+        assert!(build_msx(&[0; 2], 0xbfff, None).is_err());
+        assert!(build_msx(&[], 0x4040, None).is_err());
+    }
+
+    #[test]
+    fn msx_basic_runs_where_it_lies() {
+        let built = build_msx_basic("10 PRINT\n20 GOTO 10\n").unwrap();
+        let (first, rom) = built.bytes.split_at(0x4000);
+        assert_eq!(first[..16], *b"AB\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        assert!(first[16..].iter().all(|b| *b == 0xff));
+        assert_eq!(rom.len(), 0x4000);
+        assert_eq!(rom[..10], [b'A', b'B', 0, 0, 0, 0, 0, 0, 0x10, 0x80]);
+        assert_eq!(rom[16], 0);
+        // Line 10 is at $8011 and points to line 20, which points to the end.
+        assert_eq!(rom[0x11..0x17], [0x17, 0x80, 10, 0, 0x91, 0]);
+        assert_eq!(rom[0x17..0x1b], [0x21, 0x80, 20, 0]);
+        assert_eq!(rom[0x21..0x24], [0, 0, 0xff]);
+        assert_eq!(build_msx_basic("PRINT\n").unwrap_err().line, 1);
+        assert!(build_msx_basic("\n").is_err());
+        let long: String = (1..=80)
+            .map(|n| format!("{n} REM {}\n", "A".repeat(220)))
+            .collect();
+        let refused = build_msx_basic(&long).unwrap_err().message;
+        assert!(refused.contains("room for 16367"), "{refused}");
     }
 }

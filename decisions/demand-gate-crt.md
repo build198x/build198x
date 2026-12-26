@@ -41,8 +41,35 @@ has to be acknowledged, or the VIC-20 ignores the next press, so the header send
 it to two instructions that do that and return.
 [The tape's record](demand-gate-tape-master.md) covers the rest.
 
+## The MSX (2026-12-26, build198x/build198x#236)
+
+`--machine microsoft-msx1` makes a 16K or 32K cartridge at `$4000`, as a bare
+`.rom`, the form MSX emulators and EPROM programmers take. It completes the
+MSX's media, with its tapes and [disk](demand-gate-msxdos.md).
+
+- **The header is the MSX's own**: `AB`, then the address of the start-up. Programs
+  start at `$4040`. One that loads at `$4000` with its own header is used as it is.
+- **The start-up does little.** The MSX has set itself up by the time it starts a
+  cartridge. It has only switched in the half at `$4000`, though, so for a 32K
+  cartridge the start-up switches in the rest, with the routine the *MSX Technical
+  Data Book* gives. A 16K one goes straight to the program.
+- **It can hold BASIC.** The header has a place for a stored program, which the MSX
+  runs from the cartridge at `$8010`. The tool moves each line's link to suit.
+  Line numbers in `GOTO` and the like stay as numbers. The Data Book says that is
+  slower than addresses, but it works, and the listing stays as written.
+- **BASIC goes in the second half of a 32K file.** It has to be at `$8000`, and a 16K
+  ROM file can't say so: Emu198x put one at `$4000`. The first half has a header with
+  nothing to start. Without that, MAME put the file somewhere else.
+
+In MAME, with the machines' own ROMs, a full 32K program started with every byte
+right on a Toshiba HX-10, a Sony HB-10P, HB-55P and HB-F700P, a Panasonic CF-3300
+and a Philips NMS 8255, and a full 16K one on four of them. A listing using `GOSUB`,
+`FOR`, `READ` and `DATA` ran on the HX-10, HB-55P, CF-3300 and NMS 8255. In
+Emu198x, as an HX-10, both sizes and the listing ran. None has been run on a real
+MSX, or knowingly in a slot expander.
+
 ## Out of scope
 
-Bank-switched cartridges such as EasyFlash, Ultimax cartridges, BASIC programs,
-programs copied to RAM before they start, loading screens, and raw C64 ROM files
-for an EPROM programmer.
+Bank-switched cartridges such as EasyFlash and the MSX's MegaROMs, Ultimax
+cartridges, BASIC programs for the Commodores, programs copied to RAM before they
+start, loading screens, and raw C64 ROM files for an EPROM programmer.
