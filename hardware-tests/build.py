@@ -52,8 +52,11 @@ def z80(work, machine, title, load, length, banks=()):
     if banks:
         areas[0] = (2, *areas[0][1:])  # $8000-$bfff is always bank 2
     rows = "".join(f"        db {b}\n        dw {a},{n}\n" for b, a, n in areas)
+    checker = (HERE / "check-z80.asm").read_text()
+    if machine == "msx.asm":  # keeps these in RAM, so that a cartridge can use them
+        checker = checker.replace("failed: db 0\nfirst:  dw 0\n", "")
     source = (
-        f"        org {load}\n{(HERE / machine).read_text()}{(HERE / 'check-z80.asm').read_text()}"
+        f"        org {load}\n{(HERE / machine).read_text()}{checker}"
         f"title:  db '{title}',13,13,0\nareais: db '{'BANK' if banks else 'PART'} ',0\nareas:\n{rows}        db $ff\n"
     )
     code = assemble(work, "pasmonext", load, source)
@@ -85,6 +88,10 @@ def spectrum_bars():
 
 def cpc_bars():  # MODE 1: four colours of 20 bytes each
     return bytes([0x00, 0xF0, 0x0F, 0xFF][o % 80 // 20] if o < 2000 else 0 for o in range(2048)) * 8
+
+
+def msx_bars():  # SCREEN 2: sixteen colours, two characters each
+    return b"\xf0" * 6144 + bytes((x // 8 % 32) // 2 * 17 for x in range(6144))
 
 
 def bbc_mode5_bars():  # four colours of 10 characters each
@@ -148,6 +155,17 @@ def main():
                z80(work, "cpc.asm", "CPC TAPE", 0x4000, 4096), 0x4000, "--name", "TEST", *screen)
         master(("amsdos",), "cpc.dsk",
                z80(work, "cpc.asm", "CPC DISC", 0x4000, 0xA700 - 0x4000), 0x4000, *screen)
+
+        # MSX. The tape loads at $c000, where an MSX with only 16 KB has its RAM.
+        screen = ("--screen", save("msx.sc2", msx_bars()), "--border", 1)
+        for kind in "wav", "cas":
+            master(("tape", "--machine", "microsoft-msx1"), f"msx.{kind}",
+                   z80(work, "msx.asm", "MSX TAPE", 0xC000, 4096), 0xC000, "--name", "TEST", *screen)
+        master(("msxdos",), "msx.dsk",
+               z80(work, "msx.asm", "MSX DISK", 0x8000, 0xDB00 - 0x8000), 0x8000, *screen)
+        for size, end in ("16k", 0x8000), ("32k", 0xC000):
+            master(("crt", "--machine", "microsoft-msx1"), f"msx-{size}.rom",
+                   z80(work, "msx.asm", f"MSX {size.upper()} CARTRIDGE", 0x4040, end - 0x4040), 0x4040)
 
         # Commodore 64
         basic, ram = "RAMMAP = $37\n", "RAMMAP = $36\n"
