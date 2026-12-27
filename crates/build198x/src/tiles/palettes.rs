@@ -7,6 +7,7 @@ use mediaspec198x::Rgb;
 pub(super) struct Palettes {
     pub(super) codes: Vec<Vec<u8>>,
     rgb: Vec<Vec<Rgb>>,
+    backgrounds: usize,
     first_sprite: usize,
 }
 
@@ -106,14 +107,15 @@ impl Palettes {
         Ok(Self {
             codes,
             rgb,
-            first_sprite: usize::from(profile.background_palettes),
+            backgrounds: usize::from(profile.background_palettes),
+            first_sprite: usize::from(profile.first_sprite_palette),
         })
     }
 
     pub(super) fn background(&self) -> PaletteSet<'_> {
         PaletteSet {
-            codes: &self.codes[..self.first_sprite],
-            rgb: &self.rgb[..self.first_sprite],
+            codes: &self.codes[..self.backgrounds],
+            rgb: &self.rgb[..self.backgrounds],
             sprite: false,
         }
     }
@@ -128,13 +130,15 @@ impl Palettes {
 }
 
 impl PaletteSet<'_> {
+    /// Pick the first palette that covers the region, ignoring `except`.
     pub(super) fn choose(
         &self,
         source: &str,
         pixels: &RgbaImage,
         region: Region,
+        except: Option<u8>,
     ) -> Result<u8, Refusal> {
-        let all = (1 << self.rgb.len()) - 1;
+        let all = ((1 << self.rgb.len()) - 1) & !except.map_or(0, |slot| 1 << slot);
         let mut candidates = all;
         for y in region.y..region.y + region.height {
             for x in region.x..region.x + region.width {

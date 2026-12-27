@@ -278,7 +278,10 @@ pub struct TileProfile {
     pub height: u8,
     pub pixels: PixelEncoding,
     pub background_palettes: u8,
+    /// Palettes used by sprites alone. Zero when they share the background's.
     pub sprite_palettes: u8,
+    /// The background palette sprites use when they have none of their own.
+    pub sprite_background_palette: Option<u8>,
     pub colours_per_palette: u8,
     /// Indices common to every declared palette, including sprite slots.
     pub shared_indices: &'static [u8],
@@ -288,6 +291,9 @@ pub struct TileProfile {
     pub banks: u8,
     /// Whether backgrounds and sprites draw from the same tile budget.
     pub shared_tiles: bool,
+    /// Tiles a sprite can number. With shared tiles, all sprites use one
+    /// aligned group of this many.
+    pub sprite_tiles: u16,
     pub map_entry_bytes: u8,
     pub attributes: TileAttributes,
     pub map_flips: bool,
@@ -334,6 +340,8 @@ pub enum SpriteColour {
     ScreenCells,
     /// Each sprite selects one of the mode's sprite palettes.
     PalettePerSprite,
+    /// Every sprite uses the same palette.
+    FixedPalette,
 }
 
 /// How the background shows through a sprite.
@@ -428,6 +436,7 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
 pub mod commodore_amiga_ocs;
 pub mod commodore_c64;
 pub mod nintendo_nes;
+pub mod sega_master_system;
 pub mod sinclair_zx_spectrum;
 
 /// Every machine this spec describes ([`machines`] is the public road in).
@@ -436,6 +445,7 @@ const MACHINES: &[&MachineGraphics] = &[
     &commodore_c64::MACHINE,
     &commodore_amiga_ocs::MACHINE,
     &nintendo_nes::MACHINE,
+    &sega_master_system::MACHINE,
 ];
 
 /// All machines.

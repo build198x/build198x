@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use image::{Rgba, RgbaImage};
 
+use super::native::MapTile;
 use super::{ErrorKind, Profile, Refusal, SpriteReport};
 use crate::convert::normalise::MAX_PIXELS;
 
@@ -25,7 +26,10 @@ impl NativeTiles {
             .ok_or_else(|| Refusal::new(ErrorKind::Usage, machine, "unsupported tile machine"))?;
         let patterns = profile
             .layout
-            .decode_patterns(chr, profile.capacity, profile.banks)
+            .decode_patterns(
+                chr,
+                usize::from(profile.capacity) * usize::from(profile.banks),
+            )
             .map_err(|reason| Refusal::new(ErrorKind::Input, ".chr", reason))?;
         let codes = profile
             .layout
@@ -59,6 +63,27 @@ impl NativeTiles {
         text
     }
 
+    /// How many separate pattern banks the machine has. With one, backgrounds
+    /// and sprites share it.
+    #[must_use]
+    pub fn banks(&self) -> u8 {
+        self.profile.banks
+    }
+
+    fn check_tiles(&self, name: &str, tiles: &[MapTile]) -> Result<(), Refusal> {
+        match tiles
+            .iter()
+            .find(|entry| usize::from(entry.tile) >= self.patterns.len())
+        {
+            Some(entry) => Err(Refusal::new(
+                ErrorKind::Input,
+                name,
+                format!("tile {} is not in the pattern file", entry.tile),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Rebuild a background screen using its native map and attributes.
     ///
     /// # Errors
@@ -73,9 +98,17 @@ impl NativeTiles {
             .decode_map(bytes)
             .map_err(|reason| Refusal::new(ErrorKind::Input, name, reason))?;
         let mut image = RgbaImage::new(width, height);
-        for (index, (tile, palette)) in entries.into_iter().enumerate() {
+        self.check_tiles(name, &entries)?;
+        for (index, entry) in entries.into_iter().enumerate() {
             let (x, y) = grid_position(index as u32, width / tile_width, (tile_width, tile_height));
-            self.paint(&mut image, (x, y), tile, palette, (false, false), false);
+            self.paint(
+                &mut image,
+                (x, y),
+                entry.tile,
+                entry.palette,
+                entry.flips,
+                false,
+            );
         }
         Ok(image)
     }
@@ -128,19 +161,20 @@ impl NativeTiles {
             (blocks / u64::from(columns)).saturating_mul(u64::from(height)),
         )?;
         let (tw, th) = self.profile.tile_size;
-        for (index, (tiles, palette)) in records.into_iter().enumerate() {
+        for (index, tiles) in records.into_iter().enumerate() {
+            self.check_tiles(name, &tiles)?;
             let index = index as u32;
             let records_per_block = records_per_block as u32;
             let (bx, by) = grid_position(index / records_per_block, columns, size);
             let (rx, ry) = grid_position(index % records_per_block, width / rw, (rw, rh));
-            for (tile_index, tile) in tiles.into_iter().enumerate() {
+            for (tile_index, entry) in tiles.into_iter().enumerate() {
                 let (tx, ty) = grid_position(tile_index as u32, rw / tw, (tw, th));
                 self.paint(
                     &mut image,
                     (bx + rx + tx, by + ry + ty),
-                    tile,
-                    palette,
-                    (false, false),
+                    entry.tile,
+                    entry.palette,
+                    entry.flips,
                     false,
                 );
             }
@@ -162,12 +196,12 @@ impl NativeTiles {
                 "pattern bank does not exist",
             ));
         }
-        let capacity = u32::from(self.profile.capacity);
+        let capacity = self.patterns.len() as u32 / u32::from(self.profile.banks);
         let (tw, th) = self.profile.tile_size;
         let mut image = RgbaImage::new(tw * 16, th * capacity.div_ceil(16));
         let sprite = bank != 0;
         let palette = if sprite {
-            self.profile.background_palettes
+            self.profile.first_sprite_palette
         } else {
             0
         };
@@ -195,7 +229,10 @@ impl NativeTiles {
     pub fn sprites(&self, report: &SpriteReport, index: usize) -> Result<RgbaImage, Refusal> {
         let (sw, sh) = report.cell_size;
         let (tw, th) = self.profile.tile_size;
-        let capacity = u32::from(self.profile.capacity);
+        let capacity = u32::from(self.profile.sprite_tiles);
+        let base = u32::from(report.pattern_bank) * capacity;
+        let stored = self.patterns.len() as u32;
+        let slots = self.profile.sprite_palettes.max(1);
         let invalid = || {
             Refusal::new(
                 ErrorKind::Input,
@@ -206,8 +243,7 @@ impl NativeTiles {
         let source = report.sheets.get(index).ok_or_else(invalid)?;
         if sw != tw
             || ![th, th * 2].contains(&sh)
-            || report.pattern_bank != 1
-            || self.profile.banks < 2
+            || (report.pattern_bank != 1 && !self.profile.shared_tiles)
             || source.cells.is_empty()
         {
             return Err(invalid());
@@ -220,8 +256,9 @@ impl NativeTiles {
             let tile = u32::from(cell.tile);
             if (region.width, region.height) != (sw, sh)
                 || tile + rows > capacity
+                || base + tile + rows > stored
                 || !tile.is_multiple_of(rows)
-                || cell.palette >= self.profile.sprite_palettes
+                || cell.palette >= slots
             {
                 return Err(invalid());
             }
@@ -236,12 +273,12 @@ impl NativeTiles {
                 } else {
                     row
                 };
-                let tile = capacity + u32::from(cell.tile) + source_row;
+                let tile = base + u32::from(cell.tile) + source_row;
                 self.paint(
                     &mut image,
                     (cell.region.x, cell.region.y + row * th),
                     tile as u16,
-                    self.profile.background_palettes + cell.palette,
+                    self.profile.first_sprite_palette + cell.palette,
                     (cell.flip_horizontal, cell.flip_vertical),
                     true,
                 );

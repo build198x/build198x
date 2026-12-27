@@ -8,7 +8,8 @@ mod native;
 mod palettes;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write};
+use std::fmt;
+use std::path::Path;
 
 use image::RgbaImage;
 
@@ -222,6 +223,9 @@ struct Profile {
     sprite_prefix: &'static str,
     capacity: u16,
     banks: u8,
+    shared_tiles: bool,
+    sprite_tiles: u16,
+    first_sprite_palette: u8,
     flips: bool,
     layout: Layout,
     sprite_rules: Option<assets::SpriteRules>,
@@ -229,10 +233,7 @@ struct Profile {
 
 impl Profile {
     fn for_machine(id: &str) -> Option<Self> {
-        let machine = &mediaspec198x::nintendo_nes::MACHINE;
-        if id != machine.id {
-            return None;
-        }
+        let machine = mediaspec198x::machine(id)?;
         let mode = machine.modes.first()?;
         let ConstraintRule::Tiles(tiles) = mode.constraint else {
             return None;
@@ -254,11 +255,15 @@ impl Profile {
             sprite_prefix: tiles.sprite_prefix,
             capacity: tiles.tiles_per_bank,
             banks: tiles.banks,
+            shared_tiles: tiles.shared_tiles,
+            sprite_tiles: tiles.sprite_tiles,
+            first_sprite_palette: tiles
+                .sprite_background_palette
+                .unwrap_or(tiles.background_palettes),
             flips: tiles.map_flips,
             layout: Layout::from_profile(tiles)?,
             sprite_rules: machine
                 .sprite("hardware")
-                .filter(|_| !tiles.shared_tiles && tiles.banks == 2)
                 .map(|profile| assets::SpriteRules {
                     profile,
                     flips: tiles.sprite_flips,
@@ -267,6 +272,45 @@ impl Profile {
                 }),
         })
     }
+
+    /// Background tiles that fit beside the project's sprites. Shared tiles
+    /// must leave the sprites whole within one group a sprite can number.
+    fn background_capacity(&self, sprites: u16) -> u16 {
+        if !self.shared_tiles {
+            self.capacity
+        } else if self.sprite_tiles + sprites <= self.capacity {
+            self.capacity - sprites
+        } else {
+            self.sprite_tiles - sprites
+        }
+    }
+
+    /// The most sprite tiles that fit beside a background.
+    fn sprite_capacity(&self, backgrounds: u16) -> u16 {
+        if !self.shared_tiles {
+            return self.sprite_tiles;
+        }
+        let first = self.sprite_tiles.saturating_sub(backgrounds);
+        let second = self.capacity - backgrounds.max(self.sprite_tiles);
+        first.max(second)
+    }
+
+    /// Where the sprites start: straight after the background if they fit in
+    /// the first group, or else at the start of the second.
+    fn sprite_base(&self, backgrounds: u16, sprites: u16, tiles_per_cell: u16) -> u16 {
+        let next = backgrounds.next_multiple_of(tiles_per_cell);
+        if self.shared_tiles && next + sprites <= self.sprite_tiles {
+            next
+        } else {
+            self.sprite_tiles
+        }
+    }
+}
+
+/// Whether the command and library can convert tiles for a machine.
+#[must_use]
+pub fn supports(machine: &str) -> bool {
+    Profile::for_machine(machine).is_some()
 }
 
 /// Convert a project in memory. No files are read or written.
@@ -308,14 +352,35 @@ fn convert_with_profile(
     assets: &[Asset<'_>],
     sprite_size: (u32, u32),
 ) -> Result<AssetConversion, Refusal> {
-    validate_project(project, assets)?;
+    validate_project(project, profile, assets)?;
     let palettes = Palettes::parse(project.palette_name, project.palettes, profile)?;
-    let mut bank = Bank::new(profile.tile_size, profile.capacity, 1, profile.flips);
+    let mut sprites = assets::sprites(assets, profile, palettes.sprites(), sprite_size)?;
+    let sprite_count = sprites
+        .report
+        .as_ref()
+        .map_or(0, |report| report.tiles_used as u16);
+    let mut bank = Bank::new(
+        profile.tile_size,
+        profile.background_capacity(sprite_count),
+        1,
+        profile.flips,
+    );
+    if bank.capacity == 0 {
+        return Err(Refusal::new(
+            ErrorKind::Build,
+            project.name,
+            format!("{sprite_count} sprite tiles leave no room for the blank background tile"),
+        ));
+    }
+    if profile.shared_tiles {
+        // Background tiles past the first group go after the sprites.
+        bank.gap = Some((profile.sprite_tiles, sprite_count));
+    }
     bank.add(vec![
         0;
         (profile.tile_size.0 * profile.tile_size.1) as usize
     ]);
-    let mut glyphs = String::new();
+    let mut symbols = Vec::new();
     let mut characters = BTreeSet::new();
     let mut outputs = Vec::new();
     let mut input_reports = Vec::new();
@@ -336,6 +401,7 @@ fn convert_with_profile(
             &mut bank,
             region_size,
             matches!(input.kind, InputKind::Font(_)),
+            &recolours(input, profile, assets)?,
         )?;
         let kind = match input.kind {
             InputKind::Font(chars) => {
@@ -347,15 +413,14 @@ fn convert_with_profile(
                             format!("glyph {ch:?} declared more than once"),
                         ));
                     }
-                    let symbol = glyph_symbol(ch);
-                    write_line(&mut glyphs, format_args!("{symbol} = {}", entry.tile));
+                    symbols.push((glyph_symbol(ch), entry.tile.into()));
                 }
                 "font"
             }
             InputKind::Screen(name) => {
                 let data = profile
                     .layout
-                    .map(&map, &regions)
+                    .map(&map, &regions, &front(name, profile, assets)?)
                     .map_err(|error| Refusal::new(ErrorKind::Build, input.source, error))?;
                 outputs.push(output(name, "nam", data));
                 "screen"
@@ -383,10 +448,8 @@ fn convert_with_profile(
                 &palettes.background(),
                 &mut bank,
             )?;
-            let symbol = assets::block_symbol(name);
-            for index in 0..block.blocks {
-                write_line(&mut glyphs, format_args!("{symbol}_{index} = {index}"));
-            }
+            let symbol = assets::sheet_symbol("BLOCK_", name);
+            symbols.extend((0..block.blocks).map(|index| (format!("{symbol}_{index}"), index)));
             let (width, height) = block.size;
             for (label, value) in [
                 ("COUNT", block.blocks),
@@ -394,7 +457,7 @@ fn convert_with_profile(
                 ("HEIGHT", height as usize),
                 ("RECORDS_PER_BLOCK", block.records_per_block),
             ] {
-                write_line(&mut glyphs, format_args!("{symbol}_{label} = {value}"));
+                symbols.push((format!("{symbol}_{label}"), value));
             }
             outputs.push(file);
             input_reports.push(report);
@@ -402,31 +465,48 @@ fn convert_with_profile(
         }
     }
 
-    let sprites = assets::sprites(assets, profile, palettes.sprites(), sprite_size)?;
+    let tiles_per_cell = (sprite_size.1 / profile.tile_size.1).max(1) as u16;
+    let sprite_base = profile.sprite_base(bank.cells.len() as u16, sprite_count, tiles_per_cell);
+    if profile.shared_tiles
+        && let Some(report) = &mut sprites.report
+    {
+        report.pattern_bank = (sprite_base / profile.sprite_tiles) as u8;
+        report.tile_capacity = profile.sprite_capacity(bank.cells.len() as u16);
+        for cell in report.sheets.iter_mut().flat_map(|sheet| &mut sheet.cells) {
+            cell.tile += sprite_base % profile.sprite_tiles;
+        }
+    }
+    let full = usize::from(profile.capacity) * usize::from(profile.banks);
     let chr = profile
         .layout
-        .patterns(&bank.cells, &sprites.cells, profile.capacity, profile.banks)
+        .patterns(
+            &bank.cells,
+            &sprites.cells,
+            sprite_base.into(),
+            (!profile.shared_tiles).then_some(full),
+        )
         .map_err(|error| Refusal::new(ErrorKind::Build, project.name, error))?;
     let pal = profile
         .layout
         .palettes(&palettes.codes)
         .map_err(|error| Refusal::new(ErrorKind::Build, project.palette_name, error))?;
-    write_line(
-        &mut glyphs,
-        format_args!("BG_TILE_COUNT = {}", bank.cells.len()),
-    );
-    let sprite_tiles = sprites
-        .report
-        .as_ref()
-        .map_or(0, |report| report.tiles_used);
-    write_line(
-        &mut glyphs,
-        format_args!("SPRITE_TILE_COUNT = {sprite_tiles}"),
-    );
+    symbols.push(("BG_TILE_COUNT".into(), bank.cells.len()));
+    symbols.push(("SPRITE_TILE_COUNT".into(), sprite_count.into()));
+    if profile.shared_tiles {
+        symbols.push(("TILE_BYTES".into(), chr.len()));
+        if let Some(report) = &sprites.report {
+            symbols.push(("SPRITE_TILE_BANK".into(), report.pattern_bank.into()));
+            symbols.extend(sprite_symbols(report)?);
+        }
+    }
+    let include = symbols
+        .iter()
+        .map(|(name, value)| profile.layout.symbol(name, *value))
+        .collect::<String>();
     outputs.extend([
         output(project.name, "chr", chr),
         output(project.name, "pal", pal),
-        output(project.name, "inc", glyphs.into_bytes()),
+        output(project.name, "inc", include.into_bytes()),
     ]);
     Ok(AssetConversion {
         conversion: Conversion {
@@ -436,13 +516,70 @@ fn convert_with_profile(
                 interpretation: profile.interpretation,
                 palettes: palettes.codes,
                 background_tiles: bank.cells.len(),
-                background_capacity: profile.capacity,
+                background_capacity: bank.capacity,
                 inputs: input_reports,
             },
         },
         blocks,
         sprites: sprites.report,
     })
+}
+
+/// Number every sprite cell, for machines where that is all a program needs.
+fn sprite_symbols(report: &SpriteReport) -> Result<Vec<(String, usize)>, Refusal> {
+    let mut names = BTreeSet::new();
+    let mut symbols = Vec::new();
+    for sheet in &report.sheets {
+        let stem = Path::new(&sheet.source)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(&sheet.source);
+        let symbol = assets::sheet_symbol("SPRITE_", stem);
+        if !names.insert(symbol.clone()) {
+            return Err(Refusal::new(
+                ErrorKind::Usage,
+                &sheet.source,
+                format!("another sprite sheet is also named {stem:?}"),
+            ));
+        }
+        symbols.extend(
+            sheet
+                .cells
+                .iter()
+                .enumerate()
+                .map(|(index, cell)| (format!("{symbol}_{index}"), cell.tile.into())),
+        );
+    }
+    Ok(symbols)
+}
+
+/// The map regions to show in another palette, one mask for each palette.
+fn recolours(
+    input: &Input<'_>,
+    profile: &Profile,
+    assets: &[Asset<'_>],
+) -> Result<Vec<(Vec<bool>, u8)>, Refusal> {
+    let InputKind::Screen(name) = input.kind else {
+        return Ok(Vec::new());
+    };
+    assets
+        .iter()
+        .filter_map(|asset| match asset.kind {
+            AssetKind::Recolour { screen, palette } if screen == name => Some((asset, palette)),
+            _ => None,
+        })
+        .map(|(asset, palette)| Ok((assets::mask(asset, profile, profile.region_size)?, palette)))
+        .collect()
+}
+
+/// The tiles of a screen that stand in front of sprites.
+fn front(name: &str, profile: &Profile, assets: &[Asset<'_>]) -> Result<Vec<bool>, Refusal> {
+    assets
+        .iter()
+        .find(|asset| matches!(asset.kind, AssetKind::Front { screen } if screen == name))
+        .map_or(Ok(Vec::new()), |asset| {
+            assets::mask(asset, profile, profile.tile_size)
+        })
 }
 
 fn input_region(input: &Input<'_>, profile: &Profile) -> Result<(u32, u32), Refusal> {
@@ -478,7 +615,11 @@ fn input_region(input: &Input<'_>, profile: &Profile) -> Result<(u32, u32), Refu
     }
 }
 
-fn validate_project(project: &Project<'_>, assets: &[Asset<'_>]) -> Result<(), Refusal> {
+fn validate_project(
+    project: &Project<'_>,
+    profile: &Profile,
+    assets: &[Asset<'_>],
+) -> Result<(), Refusal> {
     let valid_name = |name: &str| {
         !name.is_empty()
             && !name.ends_with(['.', ' '])
@@ -504,6 +645,26 @@ fn validate_project(project: &Project<'_>, assets: &[Asset<'_>]) -> Result<(), R
                 format!("invalid or duplicate screen output name {name:?}"),
             ));
         }
+    }
+    let mut masks = BTreeSet::new();
+    for asset in assets {
+        let (screen, slot) = match asset.kind {
+            AssetKind::Front { screen } => (screen, None),
+            AssetKind::Recolour { screen, palette } => (screen, Some(palette)),
+            _ => continue,
+        };
+        let reason = if !names.contains(&screen.to_lowercase()) {
+            format!("mask needs a screen named {screen:?}")
+        } else if slot.is_none() && !profile.layout.has_front() {
+            format!("{} tiles cannot stand in front of sprites", profile.id)
+        } else if slot.is_some_and(|slot| slot >= profile.background_palettes) {
+            "mask names an unknown background palette".into()
+        } else if !masks.insert((screen.to_lowercase(), slot)) {
+            format!("more than one mask of the same kind for {screen:?}")
+        } else {
+            continue;
+        };
+        return Err(Refusal::new(ErrorKind::Usage, asset.source, reason));
     }
     let mut block_names = BTreeSet::new();
     for asset in assets {
@@ -535,11 +696,6 @@ fn output(stem: &str, ext: &str, bytes: Vec<u8>) -> Output {
     }
 }
 
-fn write_line(text: &mut String, args: fmt::Arguments<'_>) {
-    text.write_fmt(args).expect("writing to a String succeeds");
-    text.push('\n');
-}
-
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     tile: u16,
@@ -552,6 +708,8 @@ struct Bank {
     capacity: u16,
     tiles_per_cell: u16,
     flips: bool,
+    /// A tile number to skip from, and how many to skip.
+    gap: Option<(u16, u16)>,
     cells: Vec<Vec<u8>>,
     entries: BTreeMap<Vec<u8>, Entry>,
 }
@@ -563,6 +721,7 @@ impl Bank {
             capacity,
             tiles_per_cell,
             flips,
+            gap: None,
             cells: Vec::new(),
             entries: BTreeMap::new(),
         }
@@ -572,14 +731,23 @@ impl Bank {
         self.cells.len() * usize::from(self.tiles_per_cell)
     }
 
+    /// The number the hardware uses for the cell at `index`.
+    fn number(&self, index: usize) -> u16 {
+        let tile = index as u16 * self.tiles_per_cell;
+        match self.gap {
+            Some((first, size)) if tile >= first => tile + size,
+            _ => tile,
+        }
+    }
+
     fn find_or_add(&mut self, pixels: Vec<u8>, fixed_orientation: bool) -> Option<Entry> {
         let found = if self.flips && fixed_orientation {
-            // Glyph symbols and block records carry bare tile numbers.
+            // Glyph symbols carry bare tile numbers.
             self.cells
                 .iter()
                 .position(|tile| *tile == pixels)
                 .map(|tile| Entry {
-                    tile: tile as u16 * self.tiles_per_cell,
+                    tile: self.number(tile),
                     horizontal: false,
                     vertical: false,
                 })
@@ -597,7 +765,7 @@ impl Bank {
     }
 
     fn add(&mut self, pixels: Vec<u8>) -> Entry {
-        let tile = self.tiles_used() as u16;
+        let tile = self.number(self.cells.len());
         let entry = Entry {
             tile,
             horizontal: false,
@@ -636,10 +804,12 @@ fn index_image(
     bank: &mut Bank,
     (rw, rh): (u32, u32),
     fixed_orientation: bool,
+    recolours: &[(Vec<bool>, u8)],
 ) -> Result<(Vec<Entry>, Vec<RegionPalette>), Refusal> {
     let (width, height) = image.dimensions();
     let (tw, th) = bank.cell_size;
     let mut regions = Vec::new();
+    let mut drawn = Vec::new();
     for y in (0..height).step_by(rh as usize) {
         for x in (0..width).step_by(rw as usize) {
             let region = Region {
@@ -648,9 +818,15 @@ fn index_image(
                 width: rw.min(width - x),
                 height: rh.min(height - y),
             };
+            let shown = recolours
+                .iter()
+                .find(|(marks, _)| marks[regions.len()])
+                .map(|&(_, palette)| palette);
+            let palette = palettes.choose(source, image, region, shown)?;
+            drawn.push(palette);
             regions.push(RegionPalette {
                 region,
-                palette: palettes.choose(source, image, region)?,
+                palette: shown.unwrap_or(palette),
             });
         }
     }
@@ -658,7 +834,7 @@ fn index_image(
     for y in (0..height).step_by(th as usize) {
         for x in (0..width).step_by(tw as usize) {
             let index = (y / rh) * width.div_ceil(rw) + x / rw;
-            let palette = regions[index as usize].palette;
+            let palette = drawn[index as usize];
             let pixels = palettes.index_tile(
                 image,
                 palette,
@@ -693,103 +869,4 @@ fn index_image(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use format198x_sega_master_system_tiles::{MapEntry, decode_tile};
-    use image::Rgba;
-
-    // Mode 4, 256x192, one palette per tile and two bitplanes more than NES.
-    // The test uses the regular 2-bit-per-channel Master System CRAM values.
-    const fn sms_colours() -> [Rgb; 64] {
-        let mut colours = [mediaspec198x::rgb(0, 0, 0); 64];
-        let mut i = 0;
-        while i < 64 {
-            colours[i] = mediaspec198x::rgb(
-                (i as u8 & 3) * 85,
-                (i as u8 >> 2 & 3) * 85,
-                (i as u8 >> 4) * 85,
-            );
-            i += 1;
-        }
-        colours
-    }
-
-    const SMS: Profile = Profile {
-        id: "sega-master-system",
-        interpretation: "fixture-cram",
-        colours: &sms_colours(),
-        screen_size: (256, 192),
-        tile_size: (8, 8),
-        region_size: (8, 8),
-        background_palettes: 2,
-        sprite_palettes: 0,
-        colours_per_palette: 16,
-        shared_indices: &[],
-        background_prefix: "bg",
-        sprite_prefix: "sp",
-        capacity: 448,
-        banks: 1,
-        flips: true,
-        layout: Layout::MasterSystem,
-        sprite_rules: None,
-    };
-
-    #[test]
-    fn mode4_encodes_four_planes_and_reuses_both_flips_with_a_different_palette() {
-        let rgb = |code: usize| {
-            let c = SMS.colours[code];
-            Rgba([c.r, c.g, c.b, 255])
-        };
-        let mut screen = RgbaImage::from_pixel(256, 192, rgb(0));
-        screen.put_pixel(0, 1, rgb(15));
-        for y in 0..8 {
-            for x in 8..16 {
-                screen.put_pixel(x, y, rgb(32));
-            }
-        }
-        screen.put_pixel(15, 6, rgb(47));
-        let inputs = [Input {
-            source: "mode4.png",
-            pixels: &screen,
-            kind: InputKind::Screen("mode4"),
-        }];
-        let project = Project {
-            machine: SMS.id,
-            name: "mode4",
-            palette_name: "mode4.palettes",
-            palettes: "bg0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n\
-                       bg1 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47",
-            inputs: &inputs,
-        };
-        let result = convert_with_profile(&project, &SMS, &[], (8, 8))
-            .expect("convert Mode 4")
-            .conversion;
-        let patterns = &result
-            .outputs
-            .iter()
-            .find(|file| file.name == "mode4.chr")
-            .expect("patterns")
-            .bytes;
-        let map = &result
-            .outputs
-            .iter()
-            .find(|file| file.name == "mode4.nam")
-            .expect("map")
-            .bytes;
-        assert_eq!(result.report.background_tiles, 2);
-        assert_eq!(result.report.inputs[0].regions[1].palette, 1);
-        assert_eq!(map.len(), 32 * 24 * 2);
-        assert_eq!(&map[..6], &[1, 0, 1, 0x0e, 0, 0]);
-        let second = MapEntry::decode([map[2], map[3]]);
-        assert!(second.flip_horizontal && second.flip_vertical && second.second_palette);
-        assert_eq!(&patterns[36..40], &[0x80; 4]);
-        let tile = decode_tile(patterns[32..64].try_into().expect("one 4-bpp tile"));
-        assert_eq!(tile[1][0], 15);
-        assert_eq!(
-            convert(&project)
-                .expect_err("CLI profile must stay gated")
-                .kind,
-            ErrorKind::Usage
-        );
-    }
-}
+mod tests;

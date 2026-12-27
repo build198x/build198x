@@ -36,7 +36,7 @@ Issue: [build198x/build198x#136](https://github.com/build198x/build198x/issues/1
 - **No inferred palettes.** Working palettes out from the art can come later, behind its own gate.
 - **No stage maps yet.** Converting a stage from a PNG is real demand from the Dash plan's final unit, but its data format is fixed by Dash's step 4. It follows as its own slice.
 - **NROM-shaped output** for the NES: one 8 KB pattern table. Bank switching belongs to a later game's gate.
-- **One machine ships: the NES.** A Master System profile exists for tests only, to keep the core generic. `--machine` refuses it, and every other tile machine, until its own demand fires.
+- **Each machine opens on its own demand.** The Master System followed the NES: see [`demand-gate-master-system-tiles.md`](demand-gate-master-system-tiles.md). `--machine` refuses every other tile machine.
 
 ## Drift triggers
 

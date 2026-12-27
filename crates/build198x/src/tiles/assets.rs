@@ -33,6 +33,20 @@ pub enum AssetKind<'a> {
     },
     /// Hardware sprites, using one project-wide sprite size.
     Sprites,
+    /// A mask of the tiles that stand in front of sprites. White marks a tile
+    /// and black or transparent leaves it, one colour to a tile.
+    Front {
+        /// Output stem of the screen it applies to.
+        screen: &'a str,
+    },
+    /// A mask of the regions drawn in another palette's colours but shown in
+    /// this one, for art that changes palette while the program runs.
+    Recolour {
+        /// Output stem of the screen it applies to.
+        screen: &'a str,
+        /// Zero-based background palette slot to show.
+        palette: u8,
+    },
 }
 
 /// Tiles and sprite placements ready for an assembler or editor.
@@ -135,7 +149,10 @@ pub(super) fn sprites(
             let spec = rules.profile;
             let (tw, th) = profile.tile_size;
             spec.layout == SpriteLayout::VerticalPairs
-                && spec.colour == SpriteColour::PalettePerSprite
+                && matches!(
+                    spec.colour,
+                    SpriteColour::PalettePerSprite | SpriteColour::FixedPalette
+                )
                 && spec.show_through == ShowThrough::TransparentZero
                 && sw == tw
                 && sh > 0
@@ -153,7 +170,7 @@ pub(super) fn sprites(
             )
         })?;
     let tiles_per_cell = (sh / profile.tile_size.1) as u16;
-    let mut bank = Bank::new(size, profile.capacity, tiles_per_cell, rules.flips);
+    let mut bank = Bank::new(size, profile.sprite_tiles, tiles_per_cell, rules.flips);
     let sheets = std::iter::once(first)
         .chain(sheets)
         .map(|sheet| sprite_sheet(sheet, &palettes, &mut bank))
@@ -204,7 +221,7 @@ fn sprite_sheet(
                 width: sw,
                 height: sh,
             };
-            let palette = palettes.choose(sheet.source, sheet.pixels, region)?;
+            let palette = palettes.choose(sheet.source, sheet.pixels, region, None)?;
             let indices = palettes.index_tile(sheet.pixels, palette, region);
             let entry = bank.find_or_add(indices, false).ok_or_else(|| {
                 Refusal::new(
@@ -258,7 +275,15 @@ pub(super) fn blocks(
         ));
     }
     let before = bank.tiles_used();
-    let (map, regions) = index_image(sheet.source, sheet.pixels, palettes, bank, (rw, rh), true)?;
+    let (map, regions) = index_image(
+        sheet.source,
+        sheet.pixels,
+        palettes,
+        bank,
+        (rw, rh),
+        false,
+        &[],
+    )?;
 
     // Allocate tile numbers in image order. Emit the constituent records
     // grouped by logical block, without changing the native record layout.
@@ -301,8 +326,63 @@ pub(super) fn blocks(
     ))
 }
 
-pub(super) fn block_symbol(stem: &str) -> String {
-    let mut symbol = String::from("BLOCK_");
+/// Read a mask with one mark for every `cell` of a screen.
+pub(super) fn mask(
+    sheet: &Asset<'_>,
+    profile: &Profile,
+    (cw, ch): (u32, u32),
+) -> Result<Vec<bool>, Refusal> {
+    let (width, height) = sheet.pixels.dimensions();
+    if (width, height) != profile.screen_size {
+        let (w, h) = profile.screen_size;
+        return Err(Refusal::new(
+            ErrorKind::Build,
+            sheet.source,
+            format!("expected a {w}x{h} mask, got {width}x{height}"),
+        ));
+    }
+    let mut marks = Vec::new();
+    for top in (0..height).step_by(ch as usize) {
+        for left in (0..width).step_by(cw as usize) {
+            let region = Region {
+                x: left,
+                y: top,
+                width: cw,
+                height: ch,
+            };
+            let mut cell = None;
+            for y in top..top + ch {
+                for x in left..left + cw {
+                    let marked = match sheet.pixels.get_pixel(x, y).0 {
+                        [255, 255, 255, 255] => true,
+                        [0, 0, 0, 255] | [_, _, _, 0] => false,
+                        _ => {
+                            return Err(Refusal::new(
+                                ErrorKind::Build,
+                                sheet.source,
+                                "mask pixels must be white, black or transparent",
+                            )
+                            .at(x, y, region));
+                        }
+                    };
+                    if *cell.get_or_insert(marked) != marked {
+                        return Err(Refusal::new(
+                            ErrorKind::Build,
+                            sheet.source,
+                            format!("each {cw}x{ch} cell of a mask must be one colour"),
+                        )
+                        .at(x, y, region));
+                    }
+                }
+            }
+            marks.push(cell == Some(true));
+        }
+    }
+    Ok(marks)
+}
+
+pub(super) fn sheet_symbol(prefix: &str, stem: &str) -> String {
+    let mut symbol = String::from(prefix);
     for byte in stem.bytes() {
         if byte.is_ascii_alphanumeric() {
             symbol.push(byte.to_ascii_uppercase() as char);
