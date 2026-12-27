@@ -32,7 +32,7 @@ Full House's own art went through the command on 2026-12-27. Every tile of both 
 - **Mode 4 at 192 lines.** The older TMS9918 modes and the taller screens are out.
 - **Screen-sized maps.** Scrolling scenery wider or taller than the screen waits for a game that needs it.
 - **No Game Gear yet.** Its colours have four bits a gun, so it needs its own profile.
-- **No cartridge header.** That's a separate step from tiles.
+- **No cartridge header.** `build198x crt` writes that: see [`demand-gate-crt.md`](demand-gate-crt.md).
 - **A tile that fits both palettes uses `bg0`.**
 
 The other limits in the NES record apply here too: declared palettes, no quantising, and refusing rather than dropping.
