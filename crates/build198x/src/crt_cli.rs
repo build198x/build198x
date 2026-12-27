@@ -1,9 +1,13 @@
-//! `build198x crt`: a C64, VIC-20 or MSX cartridge that starts at power-on.
+//! `build198x crt`: a C64, VIC-20, MSX or Master System cartridge that starts
+//! at power-on.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use build198x::crt::{NAME_LENGTH, VicFormat, build, build_msx, build_msx_basic, build_vic_20};
+use build198x::crt::{
+    NAME_LENGTH, VicFormat, build, build_msx, build_msx_basic, build_sega_master_system,
+    build_vic_20,
+};
 
 use crate::d64_cli::{check_load_address, split_load_address};
 use crate::{
@@ -11,12 +15,14 @@ use crate::{
     write_atomic,
 };
 
-const USAGE: &str = "build198x crt — master a C64, VIC-20 or MSX cartridge that starts at power-on
+const USAGE: &str = "build198x crt — master a cartridge that starts at power-on, for a C64, VIC-20,
+MSX or Master System
 
 usage:
   build198x crt --code <game.prg> -o <out.crt> [options]
   build198x crt --code <game.bin> --load-address <decimal> -o <out.crt> [options]
   build198x crt --machine microsoft-msx1 --basic <listing.bas> -o <out.rom> [options]
+  build198x crt --machine sega-master-system --code <game.bin> -o <out.sms> [options]
 
 The cartridge is a plain 8K or 16K one, whichever the program needs. The
 program runs from the cartridge's ROM, so it must be assembled to lie within
@@ -37,9 +43,15 @@ cartridge is 16K or 32K, whichever the program needs, and the program must lie
 within 16448-49151 ($4040-$BFFF), or start at 16384 ($4000) with its own AB
 header. With --basic instead, the MSX runs a BASIC listing from the cartridge.
 
+For a Master System, give --machine sega-master-system and an output named
+.sms. The console starts the program at address 0, so the file is the ROM from
+there, up to 512K. The tool pads it to 32K, 64K, 128K, 256K or 512K and writes
+the header that the console's start-up ROM checks at 32752 ($7FF0). Leave those
+16 bytes blank, or put a TMR SEGA header there with your product code.
+
 options:
-  --machine <id>           commodore-c64 (default), commodore-vic-20 or
-                           microsoft-msx1
+  --machine <id>           commodore-c64 (default), commodore-vic-20,
+                           microsoft-msx1 or sega-master-system
   --load-address <decimal> where a raw file loads; a .prg says so itself
   --entry <decimal>        address the program starts at (default: the load
                            address)
@@ -105,9 +117,18 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             }
             return msx(code, basic, (load, entry), output, force, format);
         }
+        "sega-master-system" => {
+            if name.is_some() || basic.is_some() || load.is_some() || entry.is_some() {
+                return Err(usage(
+                    "a Master System cartridge takes only --code: the program starts at address 0"
+                        .to_owned(),
+                ));
+            }
+            return sega(code, output, force, format);
+        }
         other => {
             return Err(usage(format!(
-                "unknown machine `{other}` (use commodore-c64, commodore-vic-20 or microsoft-msx1)"
+                "unknown machine `{other}` (use commodore-c64, commodore-vic-20, microsoft-msx1 or sega-master-system)"
             )));
         }
     };
@@ -192,6 +213,42 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
 fn address(flag: &str, value: Option<&str>) -> Result<Option<u16>, (String, u8)> {
     (value.map(str::parse::<u16>).transpose())
         .map_err(|_| (format!("{flag} must be decimal 0..65535"), exit::USAGE))
+}
+
+/// The Master System's: a ROM from address 0, with its header filled in.
+fn sega(
+    code: Option<&str>,
+    output: &str,
+    force: bool,
+    format: AdfFormat,
+) -> Result<String, (String, u8)> {
+    let Some(source) = code else {
+        return Err((format!("--code is required\n\n{USAGE}"), exit::USAGE));
+    };
+    let out = Path::new(output);
+    check_master_output(out, "sms", &[source], force)
+        .map_err(|(message, code)| (message.to_owned(), code))?;
+    let program =
+        std::fs::read(source).map_err(|e| (format!("cannot read {source}: {e}"), exit::INPUT))?;
+    let built =
+        build_sega_master_system(&program).map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
+    Ok(if format == AdfFormat::Json {
+        format!(
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"sega-master-system\",\"format\":\"rom\",\"bytes\":{},\"rom_size\":{},\"code_length\":{},\"entry\":0}}",
+            env!("CARGO_PKG_VERSION"),
+            json_escape(output),
+            built.bytes.len(),
+            built.rom_size,
+            program.len(),
+        )
+    } else {
+        format!(
+            "{output}: {}K cartridge; CODE {} bytes",
+            built.rom_size / 1024,
+            program.len()
+        )
+    })
 }
 
 /// The MSX half: the ROM of a cartridge, from a program or a BASIC listing.

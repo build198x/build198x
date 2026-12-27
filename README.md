@@ -17,7 +17,7 @@ build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
 build198x msxdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an MSX disk that starts itself
 build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 or VIC-20 disk
-build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64, VIC-20 or MSX cartridge
+build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64, VIC-20, MSX or Master System cartridge
 ```
 
 ## The tools
@@ -48,7 +48,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`d64`** — masters a C64 or VIC-20 disk whose machine-code or BASIC program `LOAD"*",8` and `RUN` start. See [C64 disks](#c64-disks) and [VIC-20 media](#vic-20-media).
 
-**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, an 8K VIC-20 one, or an MSX one, which can hold BASIC instead. See [C64 cartridges](#c64-cartridges), [VIC-20 media](#vic-20-media) and [MSX cartridges](#msx-cartridges).
+**`crt`** — masters a plain 8K or 16K C64 cartridge whose machine-code program starts at power-on, an 8K VIC-20 one, an MSX one, which can hold BASIC instead, or a Master System one of up to 512K. See [C64 cartridges](#c64-cartridges), [VIC-20 media](#vic-20-media), [MSX cartridges](#msx-cartridges) and [Master System cartridges](#master-system-cartridges).
 
 **`basic`** — turns a numbered BASIC listing into the file its machine loads: a self-starting ZX Spectrum `.tap`, a Commodore 64 or VIC-20 `.prg` or `.tap` tape, a BBC Micro `.uef` tape, an Amstrad CPC `.cdt` tape, or an MSX `.cas` or `.wav` tape. `basic lint` checks (and, with `--fix`, mends) a listing against the *listed form* — see [BASIC listings](#basic-listings) below. First consumer: Code198x's ~170 BASIC lesson pages, which had a listing but nothing to run.
 
@@ -592,6 +592,26 @@ colour. The screen goes back to normal before the program starts.
 A program must lie within 2049–53247 (`$0801`–`$CFFF`), or end by 52223
 (`$CBFF`) with a loading screen. It can load beneath the BASIC ROM
 (40960–49151), but can't start there.
+
+## Master System cartridges
+
+```sh
+build198x crt --machine sega-master-system --code game.bin -o game.sms
+```
+
+This makes a `.sms` for an emulator, a flash cartridge or an EPROM. The console
+starts a program at address 0, so assemble yours from there. The file is padded
+to 32K, 64K, 128K, 256K or 512K. Past 48K, your program has to switch banks
+itself.
+
+Consoles sold outside Japan have a start-up ROM. The ones tested look for a header
+at 32752 (`$7FF0`) and won't start a cartridge without a right one. The tool writes
+it, so leave those 16 bytes blank, all `$00` or all `$FF`. To set a product code
+or version, put your own `TMR SEGA` header there, and the tool fills in the
+checksum, region and size.
+
+The header has passed three of the consoles' own start-up ROMs in an emulator.
+It hasn't been tried on a real console yet.
 
 ## C64 cartridges
 

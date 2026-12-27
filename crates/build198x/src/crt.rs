@@ -415,6 +415,127 @@ fn msx_header(init: u16, text: u16) -> Vec<u8> {
     header
 }
 
+/// Where a Master System cartridge's header is, in every size this makes.
+const SEGA_HEADER: std::ops::Range<usize> = 0x7ff0..0x8000;
+const SEGA_SIGNATURE: [u8; 8] = *b"TMR SEGA";
+/// The checksum is here, low byte first.
+const SEGA_CHECKSUM: usize = 0x7ffa;
+/// The top half of this byte is the region, and the bottom half the size.
+const SEGA_REGION_AND_SIZE: usize = 0x7fff;
+/// The region of consoles sold outside Japan, which are the ones that check it.
+const SEGA_EXPORT: u8 = 0x40;
+/// The sizes this makes, with the header's code for each. Sega's manual stops
+/// at 256K. Released 512K games say 256K, which has the console sum that much.
+const SEGA_SIZES: [(usize, u8, usize); 5] = [
+    (0x8000, 0xc, 0x8000),
+    (0x1_0000, 0xe, 0x1_0000),
+    (0x2_0000, 0xf, 0x2_0000),
+    (0x4_0000, 0, 0x4_0000),
+    (0x8_0000, 0, 0x4_0000),
+];
+
+/// Make the ROM of a Master System cartridge, in the smallest size that holds
+/// the program, with the header a console's start-up ROM looks for.
+///
+/// The console starts every program at address 0, so `code` is the ROM from
+/// there. A header it already has keeps its product code and version, and gets
+/// the right checksum, region and size.
+///
+/// # Errors
+/// Refuses an empty program, one over 512K, and one with anything but a header
+/// or blank bytes at `$7FF0`–`$7FFF`.
+pub fn build_sega_master_system(code: &[u8]) -> Result<Built, Error> {
+    if code.is_empty() {
+        return Err(Error::input(0, "the CODE is empty"));
+    }
+    let Some((rom_size, size, summed)) =
+        (SEGA_SIZES.into_iter()).find(|(bytes, ..)| code.len() <= *bytes)
+    else {
+        return Err(Error::build(format!(
+            "the CODE is {} bytes; a Master System cartridge holds up to 524288",
+            code.len()
+        )));
+    };
+    let mut rom = code.to_vec();
+    rom.resize(rom_size, 0xff);
+    let header = &mut rom[SEGA_HEADER];
+    if !header.starts_with(&SEGA_SIGNATURE) {
+        if !(header.iter().all(|b| *b == 0) || header.iter().all(|b| *b == 0xff)) {
+            return Err(Error::build(
+                "the CODE uses 32752-32767 ($7FF0-$7FFF), where the cartridge's header goes; leave those 16 bytes blank",
+            ));
+        }
+        header.fill(0);
+        header[..SEGA_SIGNATURE.len()].copy_from_slice(&SEGA_SIGNATURE);
+    }
+    rom[SEGA_REGION_AND_SIZE] = SEGA_EXPORT | size;
+    // The header isn't in the sum.
+    let checksum = (rom[..SEGA_HEADER.start].iter())
+        .chain(&rom[SEGA_HEADER.end..summed])
+        .fold(0_u16, |sum, byte| sum.wrapping_add(u16::from(*byte)));
+    rom[SEGA_CHECKSUM..SEGA_CHECKSUM + 2].copy_from_slice(&checksum.to_le_bytes());
+    Ok(Built {
+        bytes: rom,
+        rom_size,
+        entry: Some(0),
+    })
+}
+
+#[cfg(test)]
+mod sega_tests {
+    use super::*;
+
+    fn checksum(rom: &[u8]) -> u16 {
+        u16::from_le_bytes([rom[0x7ffa], rom[0x7ffb]])
+    }
+
+    #[test]
+    fn a_small_program_gets_a_32k_rom_and_a_header() {
+        let built = build_sega_master_system(&[0xf3, 0x76]).expect("build");
+        assert_eq!(built.rom_size, 0x8000);
+        assert_eq!(built.bytes.len(), 0x8000);
+        assert_eq!(&built.bytes[..3], [0xf3, 0x76, 0xff]);
+        assert_eq!(&built.bytes[0x7ff0..0x7ffa], b"TMR SEGA\0\0");
+        assert_eq!(&built.bytes[0x7ffc..], [0, 0, 0, 0x4c]);
+        let sum = 0xf3 + 0x76 + (0x7ff0 - 2) * 0xff_u32;
+        assert_eq!(u32::from(checksum(&built.bytes)), sum & 0xffff);
+    }
+
+    #[test]
+    fn larger_programs_say_their_size_and_sum_what_the_console_sums() {
+        for (length, size, code, summed) in [
+            (0x8001, 0x1_0000, 0x4e, 0x1_0000),
+            (0x1_0001, 0x2_0000, 0x4f, 0x2_0000),
+            (0x2_0001, 0x4_0000, 0x40, 0x4_0000),
+            (0x8_0000, 0x8_0000, 0x40, 0x4_0000_u32),
+        ] {
+            let mut program = vec![1; length];
+            program[0x7ff0..0x8000].fill(0);
+            program.resize(size, 1);
+            let built = build_sega_master_system(&program[..length]).expect("build");
+            assert_eq!(built.rom_size, size);
+            assert_eq!(built.bytes[0x7fff], code);
+            let blank = u32::try_from(size - length).expect("size").min(summed);
+            let sum = summed - 16 + blank * 0xfe;
+            assert_eq!(u32::from(checksum(&built.bytes)), sum & 0xffff, "{length}");
+        }
+        assert!(build_sega_master_system(&vec![0; 0x8_0001]).is_err());
+        assert!(build_sega_master_system(&[]).is_err());
+    }
+
+    #[test]
+    fn its_own_header_keeps_the_product_code_and_other_bytes_are_refused() {
+        let mut program = vec![2; 0x8000];
+        let refused = build_sega_master_system(&program).expect_err("code in the way");
+        assert!(refused.message.contains("$7FF0"), "{}", refused.message);
+        program[0x7ff0..0x8000].copy_from_slice(b"TMR SEGA  \x01\x02\x34\x12\x05\x4b");
+        let built = build_sega_master_system(&program).expect("build");
+        assert_eq!(&built.bytes[0x7ff8..0x7ffa], b"  ");
+        assert_eq!(checksum(&built.bytes), 0xffe0);
+        assert_eq!(&built.bytes[0x7ffc..], [0x34, 0x12, 0x05, 0x4c]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -68,6 +68,33 @@ and a Philips NMS 8255, and a full 16K one on four of them. A listing using `GOS
 Emu198x, as an HX-10, both sizes and the listing ran. None has been run on a real
 MSX, or knowingly in a slot expander.
 
+## The Master System (2026-12-28)
+
+`--machine sega-master-system` makes a 32K to 512K ROM with the header that the
+console's start-up ROM checks. Full House had a script of its own for this.
+
+- **The program is the ROM from address 0**, where the console starts it. There is
+  no start-up to add, and no load address or entry to give.
+- **The checksum leaves out the whole header.** Sega's *Software Reference Manual
+  for the Sega Mark III* (1986) says only the checksum's own two bytes are left out.
+  Three start-up ROMs turned down a cartridge made that way, and started one made
+  this way. So did the games: of 81 released ones with a header, 80 have the sum
+  this gives for the size their header names.
+- **32K is the smallest size.** A smaller ROM keeps its header somewhere else, and
+  padding to 32K does the same job. There is no 48K, because the start-up ROMs
+  include the header in that size's sum.
+- **A 512K cartridge says 256K**, as 11 of the 13 released 512K games in the sample
+  do. The console then checks only that much.
+- **The region is always export.** The three start-up ROMs refuse a Japanese one.
+- **Bytes in the header's place are refused**, unless they are blank or a header.
+  Replacing someone's code there would break their program without saying so.
+
+In MAME, cartridges of all five sizes started with the start-up ROM v1.3 from 1986,
+and with the two that have Alex Kidd (1990) and Sonic (1991) built in. Changing one
+byte of a 32K one stopped it starting on all three. The European v2.0 ROM started everything
+there, even cartridges with no header, and why is not known. None has been run on a
+real console.
+
 ## Out of scope
 
 Bank-switched cartridges such as EasyFlash and the MSX's MegaROMs, Ultimax

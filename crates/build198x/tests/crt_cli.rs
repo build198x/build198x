@@ -183,3 +183,41 @@ fn an_msx_cartridge_holds_a_program_or_a_listing() {
     let c64 = f.run(&["--basic", "game.bas"]);
     assert_eq!(c64.status.code(), Some(2), "only the MSX runs BASIC there");
 }
+
+#[test]
+fn a_master_system_cartridge_gets_its_header() {
+    let f = Fixture::new("sms");
+    let run = |args: &str| {
+        Command::new(env!("CARGO_BIN_EXE_build198x"))
+            .current_dir(&f.0)
+            .args(["crt", "--machine", "sega-master-system"])
+            .args(args.split(' '))
+            .output()
+            .expect("run CLI")
+    };
+    let out = run("--code code.bin -o out.sms --format json");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    for part in ["\"machine\":\"sega-master-system\"", "\"rom_size\":32768"] {
+        assert!(report.contains(part), "{part} in {report}");
+    }
+    let rom = std::fs::read(f.0.join("out.sms")).expect("ROM");
+    assert_eq!(rom.len(), 0x8000);
+    assert!(rom[0x7ff0..].starts_with(b"TMR SEGA"));
+    assert_eq!(rom[0x7fff], 0x4c);
+
+    std::fs::write(f.0.join("full.bin"), vec![1; 0x8000]).expect("full ROM");
+    for (args, code) in [
+        ("--code code.bin -o out.sms", 5),
+        ("--code code.bin -o out.rom", 2),
+        ("--code code.bin -o new.sms --load-address 0", 2),
+        ("--code code.bin -o new.sms --name GAME", 2),
+        ("-o new.sms", 2),
+        ("--code missing.bin -o new.sms", 3),
+        ("--code full.bin -o new.sms", 4),
+    ] {
+        let refused = run(args);
+        assert_eq!(refused.status.code(), Some(code), "{args}");
+    }
+    assert!(!f.0.join("new.sms").exists());
+}
