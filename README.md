@@ -6,7 +6,7 @@ One binary, one subcommand per tool:
 
 ```
 build198x image  <input.png> --machine <id> --format <f>   # images → native screen formats
-build198x tiles  --machine nintendo-nes --palettes <file> --screen <art.png> -o <dir> --name <name>
+build198x tiles  --machine <id> --palettes <file> --screen <art.png> -o <dir> --name <name>
 build198x beeper <input.bpr> [--repeat <n>]                # phrase notation → audition WAV + Spectrum beeper asm
 build198x adf    create <out.adf> [flags]                  # files + directories → Amiga OFS/FFS volume
 build198x adf    <program> -o <out.adf>                    # hunk executable → bootable Amiga disk
@@ -30,7 +30,7 @@ For the Amiga, `--format planar` writes the raw bitplanes a program blits or poi
 build198x image font.png --machine commodore-amiga-ocs --format planar --size native --dither none -o font.bin
 ```
 
-**`tiles`** — converts PNGs for NES NROM games. Screens, fonts and blocks share a background tile bank, and sprites get their own bank. The report shows palette choices, tile budgets and the positions of refused pixels. See [NES tiles](#nes-tiles) for conversion, preview and decode.
+**`tiles`** — converts PNGs into tiles, maps and palettes for NES NROM and Master System games. Repeated tiles are stored once. The report shows palette choices, tile budgets and the positions of refused pixels. See [NES tiles](#nes-tiles) for conversion, preview and decode, and [Master System tiles](#master-system-tiles) for what differs there.
 
 **`beeper`** — turns a textual phrase notation (notes, durations, rests) into two renderings of one timing model: a square-wave WAV for fast audition by ear, and the phrase as ZX Spectrum assembly in the table-free `beep`/`rest` idiom the Code198x curriculum teaches. Calibrated by regenerating Gloaming's hand-authored phrase constants exactly. First consumer: Gloaming's audio pass. The tool emits phrases, never the playback routines — those stay hand-written curriculum content.
 
@@ -108,7 +108,7 @@ build198x tape --machine acorn-bbc-micro --code game.bin --load-address 6400 --n
 
 The picture is the mode's own screen memory: 20,480 bytes in modes 0 to 2, 10,240 in modes 4 and 5, and 1,000 in MODE 7. `--palette` gives a colour from 0 to 15 for each of the mode's colours. The program must then fit below the screen, which leaves about 8.5 KB in modes 0 to 2 and 18.5 KB in modes 4 and 5. A bigger picture also takes longer: at 1200 baud, 20 KB is about four and a half minutes of tape.
 
-Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), and [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md).
+Each tool opened on a named concrete need (the demand gate): see [`decisions/demand-gate-opening.md`](decisions/demand-gate-opening.md), [`decisions/demand-gate-beeper-phrases.md`](decisions/demand-gate-beeper-phrases.md), [`decisions/demand-gate-adf-master.md`](decisions/demand-gate-adf-master.md), [`decisions/demand-gate-basic.md`](decisions/demand-gate-basic.md), [`decisions/demand-gate-tape-master.md`](decisions/demand-gate-tape-master.md), [`decisions/demand-gate-nes-tiles.md`](decisions/demand-gate-nes-tiles.md), and [`decisions/demand-gate-master-system-tiles.md`](decisions/demand-gate-master-system-tiles.md).
 
 ## Install
 
@@ -248,6 +248,54 @@ with `--block-size` and its number of blocks across with `--block-columns`.
 The defaults are 16×16 and one column. With just CHR and palette RAM, decode
 writes `background.png` and `sprites.png` as 16-column tile sheets coloured
 with `bg0` and `sp0`.
+
+## Master System tiles
+
+The command works as it does for the [NES](#nes-tiles), with these differences.
+
+Screens are 256×192. Declare two palettes of sixteen colours as colour RAM
+bytes, `%00BBGGRR`. A background tile can use either palette, and sprites
+always use `bg1`. Draw with red, green and blue at 0, 85, 170 or 255.
+
+```text
+bg0 $10 $00 $25 $15 $01 $01 $14 $00 $15 $00 $01 $11 $0A $20 $11 $25
+bg1 $39 $00 $3F $2B $03 $02 $09 $04 $2A $15 $06 $1B $1F $34 $27 $3A
+```
+
+```sh
+build198x tiles --machine sega-master-system --palettes art.palettes \
+    --screen stage.png --front stage-front.png --recolour bg0:stage-dim.png \
+    --blocks heads.png --block-size 16x16 \
+    --sprites ghost.png --sprite-size 8x16 -o build --name art
+```
+
+A tile that is another one flipped is stored once. Two masks can follow a
+`--screen`. Each is the size of the screen, with whole 8×8 tiles white where
+marked and black or transparent elsewhere.
+
+- **`--front`** marks tiles that stand in front of sprites. Colour 0 of a
+  marked tile still stays behind them.
+- **`--recolour bg0:mask.png`** marks tiles drawn in the other palette's
+  colours but shown in `bg0`. Use it when a program changes a tile's palette
+  while it runs, such as a scene that is dark until a light reaches it.
+
+| File | Contents |
+| --- | --- |
+| `art.chr` | Every tile, to copy to the start of video RAM. It stops after the last one used. |
+| `stage.nam` | The 32×24 screen map, two bytes a tile, to copy to `$3800`. |
+| `heads.blk` | Map entries for each block in turn. Blocks can be any multiple of 8×8, which is also the default. |
+| `art.pal` | 32 bytes of colour RAM. |
+| `art.inc` | `equ` symbols for glyphs, blocks, sprites and sizes. `TILE_BYTES` is the length of `art.chr`. |
+
+Backgrounds and sprites share 448 tiles, and all the sprites must be in the
+same half of video RAM. They follow the background if everything fits in the
+first 256 tiles. Otherwise they start at tile 256, where at most 192 fit.
+`SPRITE_TILE_BANK` says which half: write `$FB` to register 6 for 0 or `$FF`
+for 1. `SPRITE_GHOST_0` is the number to put in the sprite table for the first
+cell of `ghost.png`, `SPRITE_GHOST_1` the next, and so on.
+
+`tiles decode` writes the tiles as one sheet, `tiles.png`, when given no maps.
+For blocks that aren't 16×16, give `--block-size` as you did when converting.
 
 ## BASIC listings
 

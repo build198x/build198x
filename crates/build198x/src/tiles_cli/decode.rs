@@ -9,17 +9,18 @@ use build198x::tiles::{NativeTiles, Output};
 use super::{image_size, image_stem, install, png};
 use crate::exit;
 
-pub(super) const USAGE: &str = "build198x tiles decode --machine nintendo-nes --chr <file> --palettes <file.pal>\n\
+pub(super) const USAGE: &str = "build198x tiles decode --machine nintendo-nes|sega-master-system --chr <file> --palettes <file.pal>\n\
      \x20      [--screen <file.nam>]... [--blocks <file.blk>]...\n\
      \x20      [--block-size WxH] [--block-columns N] -o <dir> [--force]";
 
 pub(super) fn usage() -> String {
     format!(
         "usage: {USAGE}\n\n\
-         Read an 8 KiB CHR image and 32 bytes of palette RAM. Write palettes.txt and PNGs.\n\
+         Read the .chr and .pal files that tiles writes. Write palettes.txt and PNGs.\n\
          Screens use their native nametables. Blocks take a logical size and column count.\n\
          Blocks default to 16x16 and one column. All block inputs share these settings.\n\
-         Without maps, write background.png and sprites.png using bg0 and sp0.\n\
+         Without maps, write the tiles as sheets: background.png and sprites.png for the NES,\n\
+         or tiles.png for the Master System, where they share one set.\n\
          Use --force to replace existing files.\n\n{}",
         exit::POINTER
     )
@@ -71,7 +72,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
         }
     }
     let machine = machine.ok_or("--machine is required")?;
-    if machine != mediaspec198x::nintendo_nes::MACHINE.id {
+    if !build198x::tiles::supports(machine) {
         return Err(format!("unsupported tile machine {machine:?}"));
     }
     if blocks.is_empty() && (size.is_some() || columns.is_some()) {
@@ -141,7 +142,12 @@ pub(super) fn run(args: &[String]) -> Result<(), (u8, String)> {
         }
     }
     if names.is_empty() {
-        for (name, bank) in [("background.png", 0), ("sprites.png", 1)] {
+        let sheets: &[_] = if decoded.banks() == 1 {
+            &[("tiles.png", 0)]
+        } else {
+            &[("background.png", 0), ("sprites.png", 1)]
+        };
+        for &(name, bank) in sheets {
             let image = decoded
                 .patterns(bank)
                 .map_err(|error| (exit::BUILD, error.to_string()))?;

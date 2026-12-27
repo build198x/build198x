@@ -821,3 +821,102 @@ fn watch_keeps_the_last_good_set_through_refusals_and_rebuilds_after_repair() {
     assert_ne!(rebuilt[4], original[4]);
     assert_eq!(rebuilt[1], original[1]);
 }
+
+const SMS: &str = "sega-master-system";
+
+fn sms_rgb(code: usize) -> Rgba<u8> {
+    let c = common::palette_of(SMS)[code];
+    Rgba([c.r, c.g, c.b, 255])
+}
+
+#[test]
+fn master_system_screen_masks_blocks_and_sprites_round_trip() {
+    let dir = Scratch::new("sms");
+    fs::write(
+        dir.0.join("sms.palettes"),
+        "bg0 $10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n\
+         bg1 $39 0 $3F 3 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    )
+    .expect("palettes");
+    let mut stage = RgbaImage::from_pixel(256, 192, sms_rgb(0x39));
+    stage.put_pixel(3, 2, sms_rgb(0x3f));
+    dir.save("stage.png", &stage);
+    let mut mask = RgbaImage::from_pixel(256, 192, Rgba([0, 0, 0, 255]));
+    for y in 0..8 {
+        for x in 8..16 {
+            mask.put_pixel(x, y, Rgba([255; 4]));
+        }
+    }
+    dir.save("mask.png", &mask);
+    let mut ghost = RgbaImage::new(8, 16);
+    ghost.put_pixel(4, 12, sms_rgb(0x3f));
+    dir.save("ghost.png", &ghost);
+    let mut heads = RgbaImage::from_pixel(16, 16, sms_rgb(3));
+    heads.put_pixel(15, 15, sms_rgb(0x3f));
+    dir.save("heads.png", &heads);
+
+    let run = |args: &[&str]| {
+        Command::new(BIN)
+            .args(["tiles", "--machine", SMS, "--palettes", "sms.palettes"])
+            .args(["-o", "out", "--name", "art"])
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("run tiles")
+    };
+    assert_code(
+        run(&["--front", "mask.png", "--screen", "stage.png"]),
+        2,
+        "--front must follow the --screen it marks",
+    );
+    for bad in ["mask.png", "sp0:mask.png", "bg0:"] {
+        assert_code(
+            run(&["--screen", "stage.png", "--recolour", bad]),
+            2,
+            "--recolour needs <palette>:<png>",
+        );
+    }
+    let done = run(&[
+        "--screen",
+        "stage.png",
+        "--front",
+        "mask.png",
+        "--recolour",
+        "bg0:mask.png",
+        "--blocks",
+        "heads.png",
+        "--block-size",
+        "16x16",
+        "--sprites",
+        "ghost.png",
+        "--sprite-size",
+        "8x16",
+        "--preview",
+        "preview.png",
+    ]);
+    assert_code(done, 0, "");
+
+    let map = dir.bytes("stage.nam");
+    // The marked tile is in front, and shown in the first palette.
+    assert_eq!(map[3], 0x10);
+    let include = String::from_utf8(dir.bytes("art.inc")).expect("include");
+    assert!(include.contains("SPRITE_GHOST_0 equ 4\n"), "{include}");
+    assert!(include.contains("BLOCK_HEADS_COUNT equ 1\n"), "{include}");
+    let preview = dir.picture("preview.png");
+    assert_eq!(*preview.get_pixel(3, 2), sms_rgb(0x3f));
+    assert_eq!(*preview.get_pixel(8, 0), sms_rgb(0x10));
+
+    let decode = |args: &[&str], to: &str| {
+        Command::new(BIN)
+            .args(["tiles", "decode", "--machine", SMS, "--chr", "out/art.chr"])
+            .args(["--palettes", "out/art.pal", "-o", to])
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("decode tiles")
+    };
+    assert_code(decode(&["--blocks", "out/heads.blk"], "blocks"), 0, "");
+    assert_eq!(dir.picture("blocks/heads.png"), heads);
+    assert_code(decode(&[], "sheet"), 0, "");
+    assert_eq!(dir.picture("sheet/tiles.png").width(), 128);
+}

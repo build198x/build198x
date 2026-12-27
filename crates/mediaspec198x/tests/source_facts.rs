@@ -307,3 +307,42 @@ fn nes_emu198x_v1() {
     rgb(0xB5, 0xEB, 0xF2), rgb(0xB8, 0xB8, 0xB8), rgb(0x00, 0x00, 0x00), rgb(0x00, 0x00, 0x00),
     ]);
 }
+
+/// Software Reference Manual for the Sega Mark III (1986), Hardware
+/// Reference Manual pp. 6–10 and 17.
+#[test]
+fn master_system_tiles_sprites_and_colours() {
+    let m = machine("sega-master-system").expect("Master System");
+    let mode = m.mode("background").expect("background");
+    let ConstraintRule::Tiles(t) = mode.constraint else {
+        panic!("tile mode")
+    };
+    assert_eq!((mode.paper_width, mode.paper_height), (256, 192));
+    let cell = mode.cell.expect("palette region");
+    assert_eq!((cell.width, cell.height, cell.free_colours), (8, 8, 16));
+    assert_eq!(t.pixels, PixelEncoding::PlanesPerRow { bits_per_pixel: 4 });
+    assert_eq!((t.tiles_per_bank, t.banks, t.sprite_tiles), (448, 1, 256));
+    assert!(t.shared_tiles && t.map_flips && !t.sprite_flips);
+    assert_eq!(t.map_entry_bytes, 2);
+    assert_eq!(t.attributes, mediaspec198x::TileAttributes::InEntry);
+    assert_eq!((t.background_palettes, t.colours_per_palette), (2, 16));
+    assert_eq!(
+        (t.sprite_palettes, t.sprite_background_palette),
+        (0, Some(1))
+    );
+    assert_eq!((t.sprites_per_scanline, t.sprites_per_screen), (8, 64));
+    let s = m.sprite("hardware").expect("sprites");
+    assert_eq!((s.max_width, s.max_height), (Some(8), Some(16)));
+    assert_eq!(s.colour, SpriteColour::FixedPalette);
+    let p = m.default_palette().expect("palette");
+    assert_eq!(p.colours.len(), 64);
+    for (code, colour) in [
+        (0x00, rgb(0, 0, 0)),
+        (0x01, rgb(85, 0, 0)),
+        (0x08, rgb(0, 170, 0)),
+        (0x30, rgb(0, 0, 255)),
+        (0x3f, rgb(255, 255, 255)),
+    ] {
+        assert_eq!(p.colours[code], colour);
+    }
+}

@@ -39,6 +39,8 @@ enum SourceKind<'a> {
     Background(InputKind<'a>),
     Blocks(&'a str),
     Sprites,
+    Front(&'a str),
+    Recolour(&'a str, u8),
 }
 
 pub(super) fn command(args: &[String]) -> ExitCode {
@@ -78,7 +80,8 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     let mut preview = None;
     let mut sprite_size = None;
     let mut block_size = None;
-    let mut inputs = Vec::new();
+    let mut inputs: Vec<(&str, SourceKind<'_>)> = Vec::new();
+    let mut screen = None;
     let mut args = args.iter().map(String::as_str);
     while let Some(flag) = args.next() {
         if flag == "--force" {
@@ -97,7 +100,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
             "-o" => Some(&mut directory),
             "--sprite-size" => Some(&mut sprite_size),
             "--block-size" => Some(&mut block_size),
-            "--font" | "--screen" | "--blocks" | "--sprites" => None,
+            "--font" | "--screen" | "--blocks" | "--sprites" | "--front" | "--recolour" => None,
             _ => return Err(format!("unknown argument {flag:?}")),
         };
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -113,16 +116,27 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
                 }
                 "--sprites" => (value, SourceKind::Sprites),
                 "--blocks" => (value, SourceKind::Blocks(image_stem(value)?)),
-                _ => (
-                    value,
-                    SourceKind::Background(InputKind::Screen(image_stem(value)?)),
-                ),
+                "--front" | "--recolour" => {
+                    let screen = screen
+                        .ok_or_else(|| format!("{flag} must follow the --screen it marks"))?;
+                    if flag == "--front" {
+                        (value, SourceKind::Front(screen))
+                    } else {
+                        let (path, palette) = recolour_arg(value)?;
+                        (path, SourceKind::Recolour(screen, palette))
+                    }
+                }
+                _ => {
+                    let stem = image_stem(value)?;
+                    screen = Some(stem);
+                    (value, SourceKind::Background(InputKind::Screen(stem)))
+                }
             };
             inputs.push(input);
         }
     }
     let machine = machine.ok_or("--machine is required")?;
-    if machine != mediaspec198x::nintendo_nes::MACHINE.id {
+    if !tiles::supports(machine) {
         return Err(format!("unsupported tile machine {machine:?}"));
     }
     if inputs.is_empty() {
@@ -173,6 +187,16 @@ fn font_arg(value: &str) -> Result<(&str, &str), String> {
         return Err("--font needs <png>:<chars>".into());
     }
     Ok((path, chars))
+}
+
+fn recolour_arg(value: &str) -> Result<(&str, u8), String> {
+    value
+        .split_once(':')
+        .and_then(|(slot, path)| {
+            let palette = slot.strip_prefix("bg")?.parse().ok()?;
+            (!path.is_empty()).then_some((path, palette))
+        })
+        .ok_or_else(|| "--recolour needs <palette>:<png>, such as bg0:dark.png".into())
 }
 
 fn image_stem(path: &str) -> Result<&str, String> {
@@ -273,6 +297,16 @@ fn convert_once(
                 source,
                 pixels,
                 kind: AssetKind::Sprites,
+            }),
+            SourceKind::Front(screen) => assets.push(Asset {
+                source,
+                pixels,
+                kind: AssetKind::Front { screen },
+            }),
+            SourceKind::Recolour(screen, palette) => assets.push(Asset {
+                source,
+                pixels,
+                kind: AssetKind::Recolour { screen, palette },
             }),
         }
     }
@@ -688,17 +722,27 @@ fn refusal_json(refusal: &Refusal) -> String {
 
 fn usage() -> String {
     format!(
-        "usage: build198x tiles --machine nintendo-nes --palettes <file>\n\
-         \x20      [--font <png>:<chars>]... [--screen <png>]... [--blocks <png>]... [--block-size WxH]\n\
+        "usage: build198x tiles --machine nintendo-nes|sega-master-system --palettes <file>\n\
+         \x20      [--font <png>:<chars>]... [--screen <png> [--front <png>] [--recolour <palette>:<png>]]...\n\
+         \x20      [--blocks <png>]... [--block-size WxH]\n\
          \x20      [--sprites <png>]... [--sprite-size 8x8|8x16] -o <dir> --name <name>\n\
          \x20      [--preview <path.png>] [--watch] [--force]\n\
          \x20  or: {}\n\n\
          Give at least one image. Each image flag can be repeated.\n\
-         Fonts use one 8x8 cell per character in reading order. Screens are 256x240 pixels.\n\
-         Blocks default to 16x16. Larger blocks group 16x16 records, each with its own palette.\n\
+         Fonts use one 8x8 cell per character in reading order.\n\
          Sprite sheets use 8x8 cells by default. Alpha must be 0 or 255.\n\
-         Declare bg0-bg3 and sp0-sp3 as NES colour numbers. Use the same backdrop in each.\n\
-         Pixels must match the declared colours under the emu198x-v1 palette.\n\
+\n\
+         nintendo-nes:\n\
+         \x20 Screens are 256x240. Blocks are multiples of 16x16, each with its own palette.\n\
+         \x20 Declare bg0-bg3 and sp0-sp3 as four NES colour numbers, all with the same backdrop.\n\
+         \x20 Pixels must match the declared colours under the emu198x-v1 palette.\n\
+         sega-master-system:\n\
+         \x20 Screens are 256x192. Blocks are multiples of 8x8.\n\
+         \x20 Declare bg0 and bg1 as sixteen colour RAM bytes. Sprites use bg1.\n\
+         \x20 Red, green and blue must each be 0, 85, 170 or 255.\n\
+         \x20 --front marks the tiles of the screen before it that stand in front of sprites.\n\
+         \x20 --recolour shows marked tiles in a palette other than the one they are drawn in.\n\
+         \x20 Masks are the size of the screen, white where marked and black elsewhere.\n\n\
          Outputs are .chr, .nam, .blk, .pal, .inc and report.json.\n\
          Preview renders the first screen, block sheet, sprite sheet or the background pattern bank, in that order.\n\
          Watch rebuilds on input changes and keeps the last good outputs on refusal.\n\

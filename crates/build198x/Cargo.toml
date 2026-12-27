@@ -60,14 +60,12 @@ format198x-acorn-uef = "0.1.1"
 format198x-acorn-dfs = "0.1.0"
 # Native tile layouts used by the project-level converter.
 format198x-nintendo-nes-tiles = "0.1.0"
+format198x-sega-master-system-tiles = "0.1.0"
 # Decode + DynamicImage only. default-features = false keeps the decoder set
 # explicit (PNG is the byte-identical contract; JPEG/GIF are accepted
 # best-effort — decisions/determinism-contract.md) and keeps `rayon` out:
 # no parallel paths anywhere near the contracted pixel passes.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
-
-[dev-dependencies]
-format198x-sega-master-system-tiles = "0.1.0"
 
 [lints]
 workspace = true
