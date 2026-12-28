@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0](https://github.com/build198x/build198x/compare/build198x-v0.14.2...build198x-v0.15.0) - 2026-12-28
+
+### Added
+
+- show a loading picture on Amiga disks
+
+### Fixed
+
+- *(image)* [**breaking**] keep the bars around an Amiga picture plain
+
 ## [0.14.2](https://github.com/build198x/build198x/compare/build198x-v0.14.1...build198x-v0.14.2) - 2026-12-28
 
 ### Added
