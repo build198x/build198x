@@ -13,6 +13,12 @@ starts its released history at 0.1.0.
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/build198x/build198x/compare/mediaspec198x-v0.1.2...mediaspec198x-v0.1.3) - 2026-12-28
+
+### Added
+
+- *(tiles)* convert art for the Master System
+
 ## [0.1.2](https://github.com/build198x/build198x/compare/mediaspec198x-v0.1.1...mediaspec198x-v0.1.2) - 2026-12-21
 
 ### Added
