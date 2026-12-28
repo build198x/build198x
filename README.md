@@ -35,7 +35,7 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 
 **`beeper`** — turns a textual phrase notation (notes, durations, rests) into two renderings of one timing model: a square-wave WAV for fast audition by ear, and the phrase as ZX Spectrum assembly in the table-free `beep`/`rest` idiom the Code198x curriculum teaches. Calibrated by regenerating Gloaming's hand-authored phrase constants exactly. First consumer: Gloaming's audio pass. The tool emits phrases, never the playback routines — those stay hand-written curriculum content.
 
-**`adf`** — creates, masters, verifies, and inspects Commodore Amiga ADF floppy images. `master` (and the shorthand form shown above) packages one hunk executable into a bootable disk; `create` authors a general OFS or FFS volume from files and directories. `verify` performs a deep structural and checksum check, while `info` reports the filesystem and directory contents. The command delegates the disk layout to the standalone [`format198x-commodore-amiga-adf`](https://crates.io/crates/format198x-commodore-amiga-adf) library owned by Format198x; Build198x owns the mastering workflow and CLI.
+**`adf`** — creates, masters, verifies, and inspects Commodore Amiga ADF floppy images. `master` (and the shorthand form shown above) packages one hunk executable into a bootable disk; `--screen` adds an IFF ILBM picture that shows while the program loads. `create` authors a general OFS or FFS volume from files and directories. `verify` performs a deep structural and checksum check, while `info` reports the filesystem and directory contents. The command delegates the disk layout to the standalone [`format198x-commodore-amiga-adf`](https://crates.io/crates/format198x-commodore-amiga-adf) library owned by Format198x; Build198x owns the mastering workflow and CLI.
 
 **`hdf`** — masters a 2 MiB Amiga hard disk with one mountable FFS data partition from host files and directories. The [HDF mastering guide](docs/amiga-hdf.md) has an example and the guest readback procedure.
 
@@ -173,7 +173,7 @@ cargo install build198x-adf
 [Its releases](https://github.com/build198x/build198x/releases?q=build198x-adf)
 carry the same kinds of archives and installers as the full tool's.
 
-Its verbs mirror `build198x adf`, plus `manifest` for canonical provenance JSON and `mutate` for corruption fixtures:
+Its verbs mirror `build198x adf`, without `--screen` and with `manifest` for canonical provenance JSON and `mutate` for corruption fixtures:
 
 ```sh
 build198x-adf mygame -o mygame.adf
