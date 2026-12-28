@@ -48,6 +48,33 @@ on how the exe was produced — the same raw-binary-in shape as the tape master.
 This is the part that binds Build198x: the pipeline must not grow a dependency on
 Asm198x's output format beyond "a hunk executable".
 
+## The loading screen
+
+**Decided:** 2026-12-28.
+
+`--screen` takes an IFF ILBM and puts a small program before the main one in the
+`startup-sequence`. It shows the picture and ends, and the picture stays up while
+AmigaDOS loads the main program. The owner asked for it because the Spectrum, C64
+and ST masters already had one.
+
+- **It opens an Intuition screen**, not a display of its own, so AmigaDOS and its
+  error messages keep working. Nothing closes the screen. A program that prints to
+  the CLI and shows no display of its own would be hidden behind it.
+- **It hides the mouse pointer** until another window becomes active.
+- **It takes what an Amiga without AGA can show:** 320 or 640 pixels wide, up to 256
+  lines or 512 interlaced, including HAM and Extra Half-Brite.
+- **It keeps chip memory while the program runs:** 50 KB for 320x256 in 32 colours,
+  160 KB for the largest picture. A program that needs nearly all of a 512K Amiga
+  should do without one, or use fewer colours.
+- **Only `build198x adf` has it.** The standalone `build198x-adf` stays free of picture
+  formats.
+
+**Checked in MAME:** Kickstart 1.2, 1.3 and 2.04 on an A500, and 3.1 on an A1200. Every
+pixel of a 320x256 picture matched the converter's preview on all four, as did a 640x256
+one on 1.3. HAM, Extra Half-Brite, interlaced and NTSC pictures were checked by eye. In
+Emu198x, one picture each on 1.3 and 3.1 was checked by eye. None has been run on a real
+Amiga.
+
 ## The library's own design
 
 How the disk is written — the OFS block structures, determinism, protection bits,

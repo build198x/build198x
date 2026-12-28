@@ -83,6 +83,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use build198x::amiga_title;
 use build198x::convert::colour::Metric;
 use build198x::convert::dither::DitherMode;
 use build198x::convert::normalise;
@@ -2413,7 +2414,7 @@ fn top_usage() -> String {
          \x20 {name} tiles --machine <id> --palettes <file> --screen <art.png> -o <dir> --name <name>\n\
          \x20 {name} tiles decode --machine <id> --chr <file.chr> --palettes <file.pal> -o <dir> [maps]\n\
          \x20 {name} beeper <input.bpr> [--out-dir <dir>] [--wav] [--asm] [--force]\n\
-         \x20 {name} adf <exe> -o <out.adf> [--volume <label>] [--name <file>]\n\
+         \x20 {name} adf <exe> -o <out.adf> [--screen <picture.iff>] [--volume <label>] [--name <file>]\n\
          \x20 {name} hdf create <out.hdf> [--label <name>] [--add <host>[=<guest>]]\n\
          \x20 {name} basic <in.bas> --machine <id> -o <out> [--name <name>] [--no-autorun]\n\
          \x20 {name} basic lint <in.bas>... --machine <id> [--fix]\n\
@@ -2554,6 +2555,7 @@ fn adf_dispatch_master(args: &[String]) -> ExitCode {
 fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
     let mut exe_path: Option<&String> = None;
     let mut out_path: Option<&String> = None;
+    let mut screen_path: Option<&String> = None;
     let mut volume: Option<String> = None;
     let mut name: Option<String> = None;
     let mut protect = 0;
@@ -2591,6 +2593,13 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
                 match args.get(i) {
                     Some(v) => name = Some(v.clone()),
                     None => return adf_arg_error("--name needs a value"),
+                }
+            }
+            "--screen" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => screen_path = Some(v),
+                    None => return adf_arg_error("--screen needs an IFF picture"),
                 }
             }
             "--protect" => {
@@ -2631,6 +2640,21 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         }
     };
 
+    let title = match screen_path.map(|path| (path, std::fs::read(path))) {
+        None => None,
+        Some((path, Err(e))) => {
+            eprintln!("build198x adf: cannot read {path}: {e}");
+            return ExitCode::from(exit::INPUT);
+        }
+        Some((path, Ok(picture))) => match amiga_title::program(&picture) {
+            Ok(title) => Some(title),
+            Err(e) => {
+                eprintln!("build198x adf: {path}: {}", e.message);
+                return ExitCode::from(exit::INPUT);
+            }
+        },
+    };
+
     // Defaults: on-disk file name is the exe's basename; volume is that name
     // with its first letter capitalised (matching the retired xdftool step).
     let name = name.unwrap_or_else(|| {
@@ -2647,7 +2671,15 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         }
     });
 
-    let img = match adf_assemble_master(&exe, &name, &volume, fs, geometry, protect) {
+    let img = match adf_assemble_master(
+        &exe,
+        &name,
+        &volume,
+        fs,
+        geometry,
+        protect,
+        title.as_deref(),
+    ) {
         Ok(img) => img,
         Err(e) => {
             eprintln!("build198x adf: {e}");
@@ -2655,10 +2687,10 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         }
     };
 
-    if aliases_input(Path::new(out_path), &[exe_path]) {
-        eprintln!(
-            "build198x adf: {out_path} is the executable being mastered; write to another path"
-        );
+    let mut inputs = vec![exe_path];
+    inputs.extend(screen_path);
+    if aliases_input(Path::new(out_path), &inputs) {
+        eprintln!("build198x adf: {out_path} is one of the inputs; write to another path");
         return ExitCode::from(exit::OUTPUT);
     }
     // Replacing a disk needs --force, as with image and tape outputs.
@@ -2674,10 +2706,22 @@ fn adf_master(args: &[String], fmt: AdfFormat) -> ExitCode {
         return ExitCode::from(exit::OUTPUT);
     }
 
-    let line = match fmt {
+    let mut line = match fmt {
         AdfFormat::Text => adf_master_text(out_path, img.len(), &volume, &name, fs, exe.len()),
         AdfFormat::Json => adf_master_json(out_path, img.len(), &volume, &name, fs, exe.len()),
     };
+    if let Some(title) = title {
+        let (file, len) = (adf_title_name(&name), title.len());
+        match fmt {
+            AdfFormat::Text => line.push_str(&format!(", after {file} ({len} bytes)")),
+            AdfFormat::Json => {
+                line.pop();
+                line.push_str(&format!(
+                    ",\"screen_file\":\"{file}\",\"screen_bytes\":{len}}}"
+                ));
+            }
+        }
+    }
     println!("{line}");
     ExitCode::SUCCESS
 }
@@ -2702,6 +2746,16 @@ fn adf_read_code(e: &adf::Error) -> u8 {
     }
 }
 
+/// What the loading screen's program is called on the disk: `title`, unless
+/// that is the main program's name. AmigaDOS ignores case.
+fn adf_title_name(name: &str) -> &'static str {
+    if name.eq_ignore_ascii_case("title") {
+        "picture"
+    } else {
+        "title"
+    }
+}
+
 fn adf_assemble_master(
     exe: &[u8],
     name: &str,
@@ -2709,10 +2763,19 @@ fn adf_assemble_master(
     fs: adf::FileSystem,
     geometry: adf::Geometry,
     protect: u32,
+    title: Option<&[u8]>,
 ) -> Result<Vec<u8>, adf::Error> {
     let mut volume = adf::Volume::new(label, fs);
     volume.set_geometry(geometry);
-    volume.add_file("s/startup-sequence", format!("{name}\n").as_bytes())?;
+    let mut startup = format!("{name}\n");
+    if let Some(title) = title {
+        let file = adf_title_name(name);
+        startup.insert_str(0, &format!("{file}\n"));
+        volume.add_file("s/startup-sequence", startup.as_bytes())?;
+        volume.add_file(file, title)?;
+    } else {
+        volume.add_file("s/startup-sequence", startup.as_bytes())?;
+    }
     volume.add_file_with_protection(name, exe, protect)?;
     volume.set_bootable(true);
     volume.build()
@@ -3586,13 +3649,16 @@ fn adf_master_usage() -> String {
     format!(
         "{name} adf master — master a hunk executable into a bootable Amiga floppy\n\n\
          usage:\n\
-         \x20 {name} adf [master] <exe> -o <out.adf> [--volume <label>] [--name <file>] [--ffs] [--hd] [--force]\n\n\
+         \x20 {name} adf [master] <exe> -o <out.adf> [--screen <picture.iff>] [--volume <label>] [--name <file>] [--ffs] [--hd] [--force]\n\n\
          Writes an `.adf` that boots straight into the program. OFS is the\n\
          default (boots on a bare A500/KS1.3); --ffs is denser but needs\n\
          KS2.0+. The disk is an 880K DD floppy unless --hd asks for a 1760K\n\
          one, which needs an HD drive. Deterministic (zeroed dates) — byte-stable output.\n\n\
          options:\n\
          \x20 -o, --output <path>   the .adf to write (required)\n\
+         \x20 --screen <picture>    an IFF ILBM to show while the program loads, 320 or 640\n\
+         \x20                       wide; it stays up until the program shows its own display,\n\
+         \x20                       and keeps its chip memory (50K for 320x256 in 32 colours)\n\
          \x20 --volume <label>      disk label (default: capitalised file name)\n\
          \x20 --name <file>         on-disk file + startup-sequence command\n\
          \x20                       (default: the executable's basename)\n\
@@ -5774,8 +5840,16 @@ mod tests {
     fn adf_default_master_remains_byte_identical_to_the_library_helper() {
         let expected = adf::master_fs(b"hunk", "program", "Disk", adf::FileSystem::Ofs).unwrap();
         assert_eq!(
-            adf_assemble_master(b"hunk", "program", "Disk", adf::FileSystem::Ofs, adf::DD, 0)
-                .unwrap(),
+            adf_assemble_master(
+                b"hunk",
+                "program",
+                "Disk",
+                adf::FileSystem::Ofs,
+                adf::DD,
+                0,
+                None
+            )
+            .unwrap(),
             expected
         );
     }
