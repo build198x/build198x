@@ -40,6 +40,8 @@ dependencies = [
  "format198x-amstrad-cpc-bas",
  "format198x-amstrad-cpc-cassette",
  "format198x-amstrad-cpc-dsk",
+ "format198x-atari-st-degas",
+ "format198x-atari-st-neochrome",
  "format198x-commodore-amiga-adf",
  "format198x-commodore-amiga-hdf",
  "format198x-commodore-amiga-ilbm",
@@ -222,6 +224,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5db2fe1299eae64221f2b1848c7996b390144fa30e06b1f43f2c46554655cd32"
 
 [[package]]
+name = "format198x-atari-st-degas"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4d72f880828c27b8c045466dfed74afe1fd32ff1091e807f603d96af3dcb8cc"
+
+[[package]]
+name = "format198x-atari-st-neochrome"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb30aa3223b5fdf3b9025a9c4f1896a693cda1e34f4f73828c3df2f2b36433b8"
+
+[[package]]
 name = "format198x-commodore-amiga-adf"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -307,9 +321,9 @@ checksum = "296666a556d220264342f3ffe23cc319132922e15d5853079c1c27ae76ca4ad6"
 
 [[package]]
 name = "format198x-fat12"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31f1426aaf1707f27f9c75776f31dc21e6627b6729a2c28763a381148d87550f"
+checksum = "99e7e666d639635ccf5410cd2d2ea822f009ac8f8f0f86d1c115810631904b78"
 
 [[package]]
 name = "format198x-microsoft-msx-bas"
