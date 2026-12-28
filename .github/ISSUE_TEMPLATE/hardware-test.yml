@@ -22,6 +22,8 @@ body:
         - msx.cas
         - msx-16k.rom
         - msx-32k.rom
+        - sms-32k.sms
+        - sms-128k.sms
         - c64.d64
         - c64.tap
         - c64-8k.crt
