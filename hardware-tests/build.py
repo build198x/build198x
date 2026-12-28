@@ -118,7 +118,7 @@ def st_bars():  # a DEGAS picture in low resolution: sixteen colours, 20 pixels 
     return b"".join(c.to_bytes(2, "big") for c in (0, *colours)) + line * 200
 
 
-# The Master System has no lettering of its own. Each number is a row of five dots.
+# The consoles have no lettering of their own, and the Amiga test draws its own screen. Each number is a row of five dots.
 LETTERS = {
     " ": (0, 0, 0, 0, 0, 0, 0), "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14),
     "2": (14, 17, 1, 2, 4, 8, 31), "3": (31, 2, 4, 2, 1, 17, 14), "4": (2, 6, 10, 18, 31, 2, 2),
@@ -140,8 +140,12 @@ SMS_COLOURS = (
 )
 
 
-def png(path, width, height, pixel):
-    """Saves a picture. `pixel(x, y)` gives a Master System colour, or None for clear."""
+def sms_rgb(colour):
+    return bytes((colour >> shift & 3) * 85 for shift in (0, 2, 4))
+
+
+def png(path, width, height, pixel, rgb=sms_rgb):
+    """Saves a picture. `pixel(x, y)` gives the machine's colour, or None for clear."""
     def chunk(kind, data):
         body = kind + data
         return len(data).to_bytes(4, "big") + body + zlib.crc32(body).to_bytes(4, "big")
@@ -151,7 +155,7 @@ def png(path, width, height, pixel):
         rows.append(0)
         for x in range(width):
             c = pixel(x, y)
-            rows += bytes(4) if c is None else bytes([(c >> s & 3) * 85 for s in (0, 2, 4)] + [255])
+            rows += bytes(4) if c is None else rgb(c) + b"\xff"
     size = width.to_bytes(4, "big") + height.to_bytes(4, "big")
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", size + b"\x08\x06\0\0\0")
                      + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b""))
@@ -186,6 +190,35 @@ def sms_art(work):
     read = lambda name: (work / "sms" / name).read_bytes()
     return (names + data("glyphs", glyphs) + data("tiles", read("art.chr"))
             + data("map", read("screen.nam")) + data("colours", read("art.pal")))
+
+
+# NES colour numbers, and how Build198x's palette shows them.
+NES_RGB = {
+    0x0F: "000000", 0x30: "fffeff", 0x16: "b53120", 0x27: "ea9e22", 0x28: "bcbe00",
+    0x2A: "5ce430", 0x1A: "0c9300", 0x21: "64b0ff", 0x11: "155fd9", 0x2C: "48cdde",
+    0x24: "f36aff", 0x14: "a01acc", 0x10: "adadad",
+}
+NES_BARS = (0x30, 0x16, 0x27, 0x28, 0x2A, 0x1A, 0x21, 0x11, 0x2C, 0x24, 0x14, 0x10)
+
+
+def nes_art(work):
+    """The lettering, twelve colour bars, and a ball half behind a white block."""
+    rgb = lambda c: bytes.fromhex(NES_RGB[c])
+    chars = "".join(LETTERS)
+    png(work / "font.png", 8 * len(chars), 8, lambda x, y: 0x30
+        if y < 7 and x % 8 < 5 and LETTERS[chars[x // 8]][y] >> 4 - x % 8 & 1 else 0x0F, rgb)
+    png(work / "screen.png", 256, 240, lambda x, y: 0x30 if 128 <= x < 144 and 128 <= y < 160
+        else NES_BARS[x // 16 - 2] if 176 <= y < 192 and 32 <= x < 224 else 0x0F, rgb)
+    png(work / "ball.png", 16, 16, lambda x, y: 0x28
+        if (2 * x - 15) ** 2 + (2 * y - 15) ** 2 < 240 else None, rgb)
+    palettes = [NES_BARS[i:i + 3] for i in range(0, 12, 3)]
+    (work / "nes.palettes").write_text("".join(
+        f"{kind}{n} $0F {' '.join(f'${c:02X}' for c in p)}\n"
+        for kind, ps in (("bg", palettes), ("sp", [(0x28, 0x16, 0x30)] * 4))
+        for n, p in enumerate(ps)))
+    run(BUILD, "tiles", "--machine", "nintendo-nes", "--palettes", work / "nes.palettes",
+        "--font", f"{work / 'font.png'}:{chars}", "--screen", work / "screen.png",
+        "--sprites", work / "ball.png", "--force", "-o", work / "nes", "--name", "art")
 
 
 def main():
@@ -274,6 +307,50 @@ def main():
             run(BUILD, "gemdos", "--program", work / "st.prg", "--screen", screen,
                 "--sides", sides, "--force", "-o", OUT / f"st-{size}.st")
             print(OUT / f"st-{size}.st")
+
+        # Amiga. AmigaDOS puts each part of the program where it finds room.
+        parts = b"".join(pattern(0, 0x10000, n) for n in range(4))
+        save("data.bin", damage(parts))
+        font = b"".join(
+            bytes(row << 2 for row in LETTERS.get(chr(c), LETTERS[" "])) + b"\0"
+            for c in range(32, 91))
+        save("font.bin", font)
+        for name, title, options in (
+            ("amiga.adf", "AMIGA DISK", ()), ("amiga-ffs.adf", "AMIGA FFS DISK", ("--ffs",))
+        ):
+            source = save("amiga.s", (
+                (HERE / "amiga.asm").read_text()
+                + f"        section text2,data\ntitle:  dc.b '{title}',13,13,0\n"
+                + "        even\nfont:   incbin 'font.bin'\n"
+                + "".join(f"        section part{n},data\npart{n}:  incbin 'data.bin',{n * 0x10000},$10000\n"
+                          for n in range(4))).encode())
+            run(ASM, "--dialect", "vasm", "--exe", source, "-o", work / "test")
+            run(BUILD, "adf", work / "test", "--volume", "Test", "--name", "test", *options,
+                "--force", "-o", OUT / name)
+            print(OUT / name)
+
+        # NES. The program starts at $8000 and the pattern at $9000.
+        nes_art(work)
+        read = lambda name: (work / "nes" / name).read_bytes()
+        tiles = bytearray(read("art.chr"))
+        for start, end in (0x400, 0x1000), (0x1400, 0x2000):
+            if any(tiles[start:end]):
+                sys.exit("the NES art has grown into the pattern")
+            tiles[start:end] = pattern(start, end - start)
+        save("tiles.bin", tiles)
+        save("map.bin", read("screen.nam"))
+        save("colours.bin", read("art.pal"))
+        save("glyphs.bin", bytes(
+            list(LETTERS).index(chr(c)) if chr(c) in LETTERS else 0 for c in range(32, 91)))
+        save("prg.bin", damage(pattern(0x9000, 0xFFFA - 0x9000)))
+        source = save("nes.s", (
+            f"SPRITE_BANK = $08\n{(HERE / 'nes.asm').read_text()}"
+            + "".join(f'{name}: .incbin "{name}.bin"\n' for name in ("glyphs", "map", "colours"))
+            + '        .res $1000-(*-reset)\n        .incbin "prg.bin"\n'
+            '.segment "VECTORS"\n        .word nmi,reset,nmi\n'
+            '.segment "CHARS"\n        .incbin "tiles.bin"\n').encode())
+        run(ASM, "--dialect", "ca65", source, "-o", OUT / "nes.nes")
+        print(OUT / "nes.nes")
 
         # Commodore 64
         basic, ram = "RAMMAP = $37\n", "RAMMAP = $36\n"

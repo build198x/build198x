@@ -1,8 +1,9 @@
 # Real-hardware test pack
 
 These tapes, disks and cartridges check whether media made by Build198x loads on
-a real Spectrum, CPC, MSX, Master System, Atari ST, C64, VIC-20 or BBC Micro. Each one
-loads, compares every byte of a known pattern, and shows PASS in green or FAIL in red.
+a real Spectrum, CPC, MSX, Master System, NES, Atari ST, Amiga, C64, VIC-20 or BBC
+Micro. Each one loads, compares every byte of a known pattern, and shows PASS in
+green or FAIL in red.
 
 **[Test on real machines](https://build198x.github.io/hardware/)** has the
 downloads, how to start each one, and the results so far.
@@ -23,7 +24,7 @@ to check the tests themselves after changing them.
 
 | File | What it holds |
 |---|---|
-| `build.py` | Makes the patterns and pictures, and calls Build198x. It draws the Master System's letters too, because the console has none |
+| `build.py` | Makes the patterns and pictures, and calls Build198x. It draws the letters for the Master System, NES and Amiga too |
 | `check-z80.asm`, `check-6502.asm` | Compare the pattern and print the result |
-| `st.asm` | Does all of that on the Atari ST |
+| `st.asm`, `amiga.asm`, `nes.asm` | Do all of that on the Atari ST, Amiga and NES |
 | `spectrum.asm`, `cpc.asm`, `msx.asm`, `sms.asm`, `c64.asm`, `vic20.asm`, `bbc.asm` | Print text and colour the screen on each machine |
