@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1](https://github.com/build198x/build198x/compare/build198x-v0.14.0...build198x-v0.14.1) - 2026-12-28
+
+### Added
+
+- *(crt)* make Master System cartridges the console will accept
+- *(tiles)* convert art for the Master System
+
 ## [0.14.0](https://github.com/build198x/build198x/compare/build198x-v0.13.0...build198x-v0.14.0) - 2026-12-26
 
 ### Added
