@@ -1,6 +1,6 @@
 {
-  "converter_version": "0.1.0",
-  "mediaspec_version": "0.1.0",
+  "converter_version": "0.15.0",
+  "mediaspec_version": "0.1.3",
   "machine": "commodore-amiga-ocs",
   "mode": "lores-pal",
   "format": "ilbm",
@@ -15,7 +15,8 @@
     "strength": 32,
     "matte": "000000",
     "force": true,
-    "exhaustive_background": false
+    "exhaustive_background": false,
+    "size": "screen"
   },
   "files": [
     {
