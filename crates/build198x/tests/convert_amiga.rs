@@ -197,3 +197,25 @@ fn ordered_planar_dither_spreads_a_midtone() {
     let again = build198x::convert::dither::ordered_planar(&img, &pal, DitherMode::Bayer8, 64);
     assert_eq!(out, again);
 }
+
+/// Error left at a picture's edge used to carry on into the matte around it.
+#[test]
+fn the_bars_around_a_picture_stay_plain() {
+    let art = DynamicImage::ImageRgb8(RgbImage::from_fn(640, 256, |x, y| {
+        image::Rgb([(x * 255 / 640) as u8, y as u8, 255 - (x / 4) as u8])
+    }));
+    for dither in [DitherMode::FloydSteinberg, DitherMode::Atkinson] {
+        let opts = Options {
+            dither,
+            ..Options::new("commodore-amiga-ocs", "hires-pal")
+        };
+        let conv = convert(&art, &opts).unwrap();
+        let bars: Vec<u8> = (conv.pixels.chunks(640).enumerate())
+            .filter(|(y, _)| !(64..192).contains(y))
+            .flat_map(|(_, row)| row.iter().copied())
+            .collect();
+        assert_eq!(bars.len(), 640 * 128);
+        assert!(bars.iter().all(|&index| index == bars[0]), "{dither:?}");
+        assert_eq!(conv.palette[usize::from(bars[0])], Rgb { r: 0, g: 0, b: 0 });
+    }
+}

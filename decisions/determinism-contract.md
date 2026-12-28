@@ -32,6 +32,8 @@
    content-versioned and frozen (see the umbrella `shared-media-spec.md` record);
    the default interpretation per machine is pinned per converter minor version.
    Preview PNGs are compared by **decoded pixels**, never by PNG bytes.
+   Moved once: `smoke.iff` in 0.15.0, when dithering stopped spilling into the bars
+   around a picture.
 
 ## Why
 

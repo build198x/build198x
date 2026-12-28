@@ -184,8 +184,26 @@ pub fn ordered_planar(
 ///   below / ahead, and two rows below (only 6/8 of the error diffuses).
 #[must_use]
 pub fn diffuse_planar(img: &LinearImage, pal: &PaletteData, mode: DitherMode) -> Vec<u8> {
+    diffuse_planar_within(img, pal, mode, (img.width, img.height, 0, 0))
+}
+
+/// [`diffuse_planar`] for a picture that fills only part of `img`: `area` is its width,
+/// height, left edge and top edge, as [`fit_rect`](super::resize::fit_rect) gives them.
+/// Everything around it becomes its nearest colour, with no error passed in or out.
+#[must_use]
+pub fn diffuse_planar_within(
+    img: &LinearImage,
+    pal: &PaletteData,
+    mode: DitherMode,
+    area: (u32, u32, u32, u32),
+) -> Vec<u8> {
     let width = img.width as usize;
     let height = img.height as usize;
+    let (across, down, left, top) = area;
+    let inside = |x: usize, y: usize| {
+        (left as usize..(left + across) as usize).contains(&x)
+            && (top as usize..(top + down) as usize).contains(&y)
+    };
     let mut work = img.pixels.clone();
     let mut out = vec![0u8; width * height];
 
@@ -221,6 +239,9 @@ pub fn diffuse_planar(img: &LinearImage, pal: &PaletteData, mode: DitherMode) ->
             ];
             let chosen = pal.nearest(pal.metric.project(value));
             out[idx] = chosen;
+            if !inside(x, y) {
+                continue;
+            }
             let target = pal.linear[usize::from(chosen)];
             let err = [
                 value[0] - target[0],
@@ -235,7 +256,11 @@ pub fn diffuse_planar(img: &LinearImage, pal: &PaletteData, mode: DitherMode) ->
                     continue;
                 }
                 #[allow(clippy::cast_sign_loss)]
-                let n = ny as usize * width + nx as usize;
+                let (nx, ny) = (nx as usize, ny as usize);
+                if !inside(nx, ny) {
+                    continue;
+                }
+                let n = ny * width + nx;
                 work[n][0] += err[0] * w;
                 work[n][1] += err[1] * w;
                 work[n][2] += err[2] * w;

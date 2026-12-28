@@ -216,6 +216,11 @@ pub fn convert(img: &image::DynamicImage, opts: &Options) -> Result<Conversion, 
 
     let normalised = normalise::normalise(img, opts.matte)?;
     let linear = resize::to_linear(&normalised);
+    // Where the picture is: a letterboxed one has matte around it.
+    let area = match opts.size {
+        Size::Screen => resize::fit_rect(linear.width, linear.height, mode),
+        Size::Native => (linear.width, linear.height, 0, 0),
+    };
     let target = match opts.size {
         Size::Screen => resize::letterbox(&linear, mode, srgb8_to_linear(opts.matte)),
         Size::Native => {
@@ -237,9 +242,15 @@ pub fn convert(img: &image::DynamicImage, opts: &Options) -> Result<Conversion, 
     }
 
     match mode.constraint {
-        ConstraintRule::Planar { max_planes } => {
-            convert_planar(machine, mode, opts, &normalised, &target, max_planes, plan)
-        }
+        ConstraintRule::Planar { max_planes } => convert_planar(
+            machine,
+            mode,
+            opts,
+            &normalised,
+            (&target, area),
+            max_planes,
+            plan,
+        ),
         _ => convert_cells(machine, mode, opts, &normalised, &target, plan),
     }
 }
@@ -406,7 +417,7 @@ fn convert_planar(
     mode: &ScreenMode,
     opts: &Options,
     normalised: &Rgb8Image,
-    target: &LinearImage,
+    (target, area): (&LinearImage, (u32, u32, u32, u32)),
     max_planes: u8,
     plan: DitherPlan,
 ) -> Result<Conversion, ConvertError> {
@@ -438,7 +449,7 @@ fn convert_planar(
     let pal = PaletteData::new(&palette, opts.metric);
 
     let pixels = if plan.diffuse {
-        dither::diffuse_planar(target, &pal, opts.dither)
+        dither::diffuse_planar_within(target, &pal, opts.dither, area)
     } else {
         dither::ordered_planar(target, &pal, opts.dither, plan.strength)
     };
