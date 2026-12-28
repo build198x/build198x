@@ -24,8 +24,11 @@ body:
         - msx-32k.rom
         - sms-32k.sms
         - sms-128k.sms
+        - nes.nes
         - st-360k.st
         - st-720k.st
+        - amiga.adf
+        - amiga-ffs.adf
         - c64.d64
         - c64.tap
         - c64-8k.crt
