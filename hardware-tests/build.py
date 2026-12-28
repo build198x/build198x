@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,30 +37,30 @@ def run(*command):
         sys.exit(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
 
 
-def assemble(work, dialect, load, source):
+def assemble(work, dialect, load, source, room=CODE):
     asm, code = work / "test.asm", work / "test.bin"
     asm.write_text(source)
     run(ASM, "--dialect", dialect, asm, "-o", code)
     code = code.read_bytes()
-    if len(code) > CODE:
-        sys.exit(f"the checking code is {len(code)} bytes, over the {CODE} allowed")
-    return code.ljust(CODE, b"\0")
+    if len(code) > room:
+        sys.exit(f"the checking code is {len(code)} bytes, over the {room} allowed")
+    return code.ljust(room, b"\0")
 
 
-def z80(work, machine, title, load, length, banks=()):
+def z80(work, machine, title, load, length, banks=(), extra="", room=CODE):
     """A program of `length` bytes at `load`. `banks` are (bank, address, length)."""
-    areas = [(0, load + CODE, length - CODE), *banks]
-    if banks:
+    areas = [(0, load + room, length - room), *banks]
+    if banks and machine == "spectrum.asm":
         areas[0] = (2, *areas[0][1:])  # $8000-$bfff is always bank 2
     rows = "".join(f"        db {b}\n        dw {a},{n}\n" for b, a, n in areas)
     checker = (HERE / "check-z80.asm").read_text()
-    if machine == "msx.asm":  # keeps these in RAM, so that a cartridge can use them
+    if machine in ("msx.asm", "sms.asm"):  # keep these in RAM, so that a cartridge can use them
         checker = checker.replace("failed: db 0\nfirst:  dw 0\n", "")
     source = (
         f"        org {load}\n{(HERE / machine).read_text()}{checker}"
-        f"title:  db '{title}',13,13,0\nareais: db '{'BANK' if banks else 'PART'} ',0\nareas:\n{rows}        db $ff\n"
+        f"title:  db '{title}',13,13,0\nareais: db '{'BANK' if banks else 'PART'} ',0\nareas:\n{rows}        db $ff\n{extra}"
     )
-    code = assemble(work, "pasmonext", load, source)
+    code = assemble(work, "pasmonext", load, source, room)
     return code + damage(pattern(*areas[0][1:], areas[0][0]))
 
 
@@ -105,6 +106,76 @@ def bbc_mode7_bars():  # each row is one teletext colour
 def koala_bars():  # sixteen colours, 2.5 characters each
     cells = bytes((x * 2 // 5) << 4 for _ in range(25) for x in range(40))
     return b"\x00\x60" + b"\x55" * 8000 + cells + bytes(1000) + b"\x00"
+
+
+# The Master System has no lettering of its own. Each number is a row of five dots.
+LETTERS = {
+    " ": (0, 0, 0, 0, 0, 0, 0), "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 2, 4, 8, 31), "3": (31, 2, 4, 2, 1, 17, 14), "4": (2, 6, 10, 18, 31, 2, 2),
+    "5": (31, 16, 30, 1, 1, 17, 14), "6": (6, 8, 16, 30, 17, 17, 14), "7": (31, 1, 2, 4, 8, 8, 8),
+    "8": (14, 17, 17, 14, 17, 17, 14), "9": (14, 17, 17, 15, 1, 2, 12),
+    "A": (14, 17, 17, 31, 17, 17, 17), "B": (30, 17, 17, 30, 17, 17, 30),
+    "C": (14, 17, 16, 16, 16, 17, 14), "D": (28, 18, 17, 17, 17, 18, 28),
+    "E": (31, 16, 16, 30, 16, 16, 31), "F": (31, 16, 16, 30, 16, 16, 16),
+    "G": (14, 17, 16, 23, 17, 17, 15), "I": (14, 4, 4, 4, 4, 4, 14),
+    "K": (17, 18, 20, 24, 20, 18, 17), "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17), "N": (17, 17, 25, 21, 19, 17, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14), "P": (30, 17, 17, 30, 16, 16, 16),
+    "R": (30, 17, 17, 30, 20, 18, 17), "S": (15, 16, 16, 14, 1, 1, 30),
+    "T": (31, 4, 4, 4, 4, 4, 4), "Y": (17, 17, 17, 10, 4, 4, 4),
+}
+SMS_COLOURS = (
+    (0, 63, 1, 2, 4, 8, 16, 32, 21, 42, 5, 10, 20, 40, 17, 34),
+    (0, 63, 12, 3, 48, 15, 51, 60, 7, 11, 13, 14, 19, 35, 44, 56),
+)
+
+
+def png(path, width, height, pixel):
+    """Saves a picture. `pixel(x, y)` gives a Master System colour, or None for clear."""
+    def chunk(kind, data):
+        body = kind + data
+        return len(data).to_bytes(4, "big") + body + zlib.crc32(body).to_bytes(4, "big")
+
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            c = pixel(x, y)
+            rows += bytes(4) if c is None else bytes([(c >> s & 3) * 85 for s in (0, 2, 4)] + [255])
+    size = width.to_bytes(4, "big") + height.to_bytes(4, "big")
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", size + b"\x08\x06\0\0\0")
+                     + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b""))
+
+
+def sms_art(work):
+    """The lettering, all 32 colours in two rows, and a ball half behind a white wall."""
+    chars = "".join(LETTERS)
+    wall = lambda x, y: 120 <= x < 136 and 120 <= y < 152
+    png(work / "font.png", 8 * len(chars), 8, lambda x, y: 63
+        if y < 7 and x % 8 < 5 and LETTERS[chars[x // 8]][y] >> 4 - x % 8 & 1 else 0)
+    png(work / "screen.png", 256, 192, lambda x, y: 63 if wall(x, y)
+        else SMS_COLOURS[(y - 160) // 8][x // 16] if 160 <= y < 176 else 0)
+    png(work / "wall.png", 256, 192, lambda x, y: 63 if wall(x, y) else 0)
+    png(work / "ball.png", 16, 16, lambda x, y: 15
+        if (2 * x - 15) ** 2 + (2 * y - 15) ** 2 < 240 else None)
+    (work / "sms.palettes").write_text(
+        "".join(f"bg{n} {' '.join(map(str, p))}\n" for n, p in enumerate(SMS_COLOURS)))
+    run(BUILD, "tiles", "--machine", "sega-master-system", "--palettes", work / "sms.palettes",
+        "--font", f"{work / 'font.png'}:{chars}", "--screen", work / "screen.png",
+        "--front", work / "wall.png", "--sprites", work / "ball.png", "--sprite-size", "8x16",
+        "--force", "-o", work / "sms", "--name", "art")
+    names = (work / "sms" / "art.inc").read_text()
+    tile = {}
+    for line in names.splitlines():
+        name, _, value = line.partition(" equ ")
+        tile[name] = value
+    glyphs = [tile["GLYPH_" + (c.strip() or "SPACE")] if c in LETTERS else tile["GLYPH_SPACE"]
+              for c in map(chr, range(32, 91))]
+    data = lambda name, code: f"{name}: db " + "\n        db ".join(
+        ",".join(map(str, code[i:i + 32])) for i in range(0, len(code), 32)) + "\n"
+    read = lambda name: (work / "sms" / name).read_bytes()
+    return (names + data("glyphs", glyphs) + data("tiles", read("art.chr"))
+            + data("map", read("screen.nam")) + data("colours", read("art.pal")))
 
 
 def main():
@@ -166,6 +237,18 @@ def main():
         for size, end in ("16k", 0x8000), ("32k", 0xC000):
             master(("crt", "--machine", "microsoft-msx1"), f"msx-{size}.rom",
                    z80(work, "msx.asm", f"MSX {size.upper()} CARTRIDGE", 0x4040, end - 0x4040), 0x4040)
+
+        # Master System. The header goes in the 16 bytes left blank at $7ff0.
+        art = sms_art(work)
+        banks = [(b, 0x8000, 0x4000) for b in range(2, 8)]
+        for size, more in ("32k", ()), ("128k", banks):
+            code = z80(work, "sms.asm", f"MASTER SYSTEM {size.upper()} CARTRIDGE", 0, 0x7FF0,
+                       more, art, 4096)
+            if more:
+                code += bytes(16) + b"".join(pattern(a, n, b) for b, a, n in more)
+            run(BUILD, "crt", "--machine", "sega-master-system", "--code",
+                save("code.bin", code), "--force", "-o", OUT / f"sms-{size}.sms")
+            print(OUT / f"sms-{size}.sms")
 
         # Commodore 64
         basic, ram = "RAMMAP = $37\n", "RAMMAP = $36\n"
