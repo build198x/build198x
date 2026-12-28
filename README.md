@@ -15,6 +15,7 @@ build198x basic  lint <in.bas>... --machine <id> [--fix]   # check (and mend) a 
 build198x tape   --machine <id> --code <bin> --load-address <n> -o <out>  # a program, and any loader and loading screen, → one tape
 build198x dfs    --code <bin> --load-address <n> | --basic <in.bas> -o <out.ssd>  # a program → a BBC Micro disc that starts it
 build198x amsdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an Amstrad CPC disc
+build198x gemdos --program <prg> [--screen <picture>] -o <out.st>  # a program → an Atari ST disk that starts itself
 build198x msxdos --code <bin> --load-address <n> | --basic <in.bas> -o <out.dsk>  # a program → an MSX disk that starts itself
 build198x d64    --code <game.prg> | --basic <in.bas> -o <out.d64>  # a program → a C64 or VIC-20 disk
 build198x crt    --code <game.prg> -o <out.crt>             # a program → a C64, VIC-20, MSX or Master System cartridge
@@ -41,6 +42,8 @@ build198x image font.png --machine commodore-amiga-ocs --format planar --size na
 **`dfs`** — masters a BBC Micro disc that starts a machine-code or BASIC program with SHIFT and BREAK. See [BBC Micro discs](#bbc-micro-discs).
 
 **`amsdos`** — masters an Amstrad CPC disc whose machine-code or BASIC program `RUN"DISC` starts. See [Amstrad CPC discs](#amstrad-cpc-discs).
+
+**`gemdos`** — masters an Atari ST disk that starts a program when the machine is turned on. See [Atari ST disks](#atari-st-disks).
 
 **`msxdos`** — masters an MSX disk that starts a machine-code or BASIC program when the machine is turned on. See [MSX disks](#msx-disks).
 
@@ -524,6 +527,29 @@ of tape at 1200 baud.
 A `.wav` runs at 1200 baud, which every MSX and tape deck can read: 8 KB takes
 about a minute and a half. `--speed 2400` halves that, but not every deck can
 keep up.
+
+## Atari ST disks
+
+```sh
+asm198x --dialect vasm --tos game.s -o game.prg
+build198x gemdos --program game.prg -o game.st
+```
+
+Put the disk in, turn the ST on, and the program starts. It goes in the disk's
+`AUTO` folder, whose programs TOS runs before the desktop. A program that uses
+GEM's windows and menus can't start from there.
+
+`--program` takes a standard ST program (`.prg` or `.tos`), which TOS can load at
+any address. A game written for one fixed address can start with a few
+instructions that copy it there.
+
+`--screen` shows a picture while the program loads. It takes a DEGAS (`.pi1`,
+`.pi2`, `.pc1`, `.pc2`) or NEOchrome (`.neo`) file, in low or medium resolution.
+The program starts in the picture's resolution, with its colours. A monochrome
+monitor skips the picture.
+
+The image is one side of 80 tracks: 360 KB, which every ST drive reads.
+`--sides 2` makes a 720 KB disk for a double-sided drive.
 
 ## MSX disks
 
