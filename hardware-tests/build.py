@@ -108,6 +108,16 @@ def koala_bars():  # sixteen colours, 2.5 characters each
     return b"\x00\x60" + b"\x55" * 8000 + cells + bytes(1000) + b"\x00"
 
 
+def st_bars():  # a DEGAS picture in low resolution: sixteen colours, 20 pixels each
+    colours = (0x000, 0x700, 0x070, 0x007, 0x770, 0x077, 0x707, 0x777,
+               0x333, 0x400, 0x040, 0x004, 0x440, 0x044, 0x404, 0x555)
+    line = b"".join(
+        sum(((x + i) // 20 >> plane & 1) << 15 - i for i in range(16)).to_bytes(2, "big")
+        for x in range(0, 320, 16) for plane in range(4)
+    )
+    return b"".join(c.to_bytes(2, "big") for c in (0, *colours)) + line * 200
+
+
 # The Master System has no lettering of its own. Each number is a row of five dots.
 LETTERS = {
     " ": (0, 0, 0, 0, 0, 0, 0), "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14),
@@ -249,6 +259,21 @@ def main():
             run(BUILD, "crt", "--machine", "sega-master-system", "--code",
                 save("code.bin", code), "--force", "-o", OUT / f"sms-{size}.sms")
             print(OUT / f"sms-{size}.sms")
+
+        # Atari ST. The program is most of a 360 KB disk.
+        length = 200 * 1024
+        save("data.bin", damage(b"".join(
+            pattern(0, min(0x10000, length - o), o >> 16) for o in range(0, length, 0x10000))))
+        screen = save("st.pi1", st_bars())
+        for size, sides in ("360k", 1), ("720k", 2):
+            source = save("st.s", (
+                f"{(HERE / 'st.asm').read_text()}title:  dc.b 27,'E','ATARI ST {size.upper()} DISK',13,10,13,10,0\n"
+                "        even\ndata:   incbin 'data.bin'\ndataend:\n"
+                "        section bss\nrez:    ds.w 1\nfirst:  ds.w 1\nfailed: ds.b 1\n").encode())
+            run(ASM, "--dialect", "vasm", "--tos", source, "-o", work / "st.prg")
+            run(BUILD, "gemdos", "--program", work / "st.prg", "--screen", screen,
+                "--sides", sides, "--force", "-o", OUT / f"st-{size}.st")
+            print(OUT / f"st-{size}.st")
 
         # Commodore 64
         basic, ram = "RAMMAP = $37\n", "RAMMAP = $36\n"
