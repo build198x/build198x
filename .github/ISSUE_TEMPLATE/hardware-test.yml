@@ -24,6 +24,7 @@ body:
         - msx-32k.rom
         - sms-32k.sms
         - sms-128k.sms
+        - mega-drive.bin
         - nes.nes
         - st-360k.st
         - st-720k.st
