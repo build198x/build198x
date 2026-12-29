@@ -152,6 +152,11 @@ LETTERS = {
     "R": (30, 17, 17, 30, 20, 18, 17), "S": (15, 16, 16, 14, 1, 1, 30),
     "T": (31, 4, 4, 4, 4, 4, 4), "Y": (17, 17, 17, 10, 4, 4, 4),
 }
+# Only for the Mega Drive, so that the other consoles' files stay the same.
+MEGA_DRIVE_LETTERS = {
+    "H": (17, 17, 17, 31, 17, 17, 17), "U": (17, 17, 17, 17, 17, 17, 14),
+    "V": (17, 17, 17, 17, 17, 10, 4), "Z": (31, 1, 2, 4, 8, 16, 31),
+}
 SMS_COLOURS = (
     (0, 63, 1, 2, 4, 8, 16, 32, 21, 42, 5, 10, 20, 40, 17, 34),
     (0, 63, 12, 3, 48, 15, 51, 60, 7, 11, 13, 14, 19, 35, 44, 56),
@@ -310,6 +315,34 @@ def main():
             run(BUILD, "crt", "--machine", "sega-master-system", "--code",
                 save("code.bin", code), "--force", "-o", OUT / f"sms-{size}.sms")
             print(OUT / f"sms-{size}.sms")
+
+        # Mega Drive. The pattern starts at $4000, and at $200 in the Z80's memory.
+        size, z80_end = 512 * 1024, 0x1F00
+        save("z80.bin", damage(pattern(0x200, z80_end - 0x200)))
+        source = save("sound.asm", (
+            f"LIMIT   equ {z80_end}\n{(HERE / 'mega-drive-z80.asm').read_text()}"
+            "        defs PATTERN-$,0\n        incbin 'z80.bin'\n").encode())
+        run(ASM, "--dialect", "pasmonext", "--cpu", "z80", source, "-o", work / "sound.bin",
+            "--debug")
+        run(ASM, "share", "--machine", "mega-drive", "--to", "68000", "--prefix", "z80_",
+            work / "sound.debug198x", "-o", work / "z80.inc")
+        letters = {**LETTERS, **MEGA_DRIVE_LETTERS}
+        save("letters.bin", b"".join(
+            sum((row >> 4 - x & 1) << 28 - 4 * x for x in range(5)).to_bytes(4, "big")
+            for c in range(32, 91) for row in (*letters.get(chr(c), LETTERS[" "]), 0)))
+        source = save("mega-drive.s", (
+            f"ROM_END equ {size}\n        include 'z80.inc'\n{(HERE / 'mega-drive.asm').read_text()}"
+            "font:   incbin 'letters.bin'\nfontend:\n"
+            "z80code: incbin 'sound.bin'\nz80end:\n").encode())
+        run(ASM, "--dialect", "vasm", source, "-o", work / "mega-drive.bin")
+        code = (work / "mega-drive.bin").read_bytes()
+        if len(code) > 0x4000:
+            sys.exit("the Mega Drive code has grown into the pattern")
+        rom = damage(b"".join(pattern(0, 0x10000, n) for n in range(size >> 16))[0x4000:])
+        run(BUILD, "crt", "--machine", "sega-mega-drive", "--code",
+            save("code.bin", code.ljust(0x4000, b"\0") + rom), "--force",
+            "-o", OUT / "mega-drive.bin")
+        print(OUT / "mega-drive.bin")
 
         # Atari ST. The program is most of a 360 KB disk.
         length = 200 * 1024
