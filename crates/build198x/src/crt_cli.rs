@@ -1,12 +1,12 @@
-//! `build198x crt`: a C64, VIC-20, MSX or Master System cartridge that starts
-//! at power-on.
+//! `build198x crt`: a C64, VIC-20, MSX, Master System or Mega Drive cartridge
+//! that starts at power-on.
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use build198x::crt::{
     NAME_LENGTH, VicFormat, build, build_msx, build_msx_basic, build_sega_master_system,
-    build_vic_20,
+    build_sega_mega_drive, build_vic_20,
 };
 
 use crate::d64_cli::{check_load_address, split_load_address};
@@ -16,13 +16,14 @@ use crate::{
 };
 
 const USAGE: &str = "build198x crt — master a cartridge that starts at power-on, for a C64, VIC-20,
-MSX or Master System
+MSX, Master System or Mega Drive
 
 usage:
   build198x crt --code <game.prg> -o <out.crt> [options]
   build198x crt --code <game.bin> --load-address <decimal> -o <out.crt> [options]
   build198x crt --machine microsoft-msx1 --basic <listing.bas> -o <out.rom> [options]
   build198x crt --machine sega-master-system --code <game.bin> -o <out.sms> [options]
+  build198x crt --machine sega-mega-drive --code <game.bin> -o <out.md> [options]
 
 The cartridge is a plain 8K or 16K one, whichever the program needs. The
 program runs from the cartridge's ROM, so it must be assembled to lie within
@@ -49,9 +50,15 @@ there, up to 512K. The tool pads it to 32K, 64K, 128K, 256K or 512K and writes
 the header that the console's start-up ROM checks at 32752 ($7FF0). Leave those
 16 bytes blank, or put a TMR SEGA header there with your product code.
 
+For a Mega Drive, give --machine sega-mega-drive and an output named .md or
+.bin. The file is the ROM from address 0, up to 4 MB, and starts with the
+68000's vectors. Put Sega's header at 256-511 ($100-$1FF) with your title and
+other details. The tool pads the ROM and fills in its addresses and checksum.
+
 options:
   --machine <id>           commodore-c64 (default), commodore-vic-20,
-                           microsoft-msx1 or sega-master-system
+                           microsoft-msx1, sega-master-system or
+                           sega-mega-drive
   --load-address <decimal> where a raw file loads; a .prg says so itself
   --entry <decimal>        address the program starts at (default: the load
                            address)
@@ -117,18 +124,18 @@ fn run(args: &[String]) -> Result<String, (String, u8)> {
             }
             return msx(code, basic, (load, entry), output, force, format);
         }
-        "sega-master-system" => {
+        "sega-master-system" | "sega-mega-drive" => {
             if name.is_some() || basic.is_some() || load.is_some() || entry.is_some() {
                 return Err(usage(
-                    "a Master System cartridge takes only --code: the program starts at address 0"
+                    "a Sega cartridge takes only --code: the program starts at address 0"
                         .to_owned(),
                 ));
             }
-            return sega(code, output, force, format);
+            return sega(machine, code, output, force, format);
         }
         other => {
             return Err(usage(format!(
-                "unknown machine `{other}` (use commodore-c64, commodore-vic-20, microsoft-msx1 or sega-master-system)"
+                "unknown machine `{other}` (use commodore-c64, commodore-vic-20, microsoft-msx1, sega-master-system or sega-mega-drive)"
             )));
         }
     };
@@ -215,8 +222,10 @@ fn address(flag: &str, value: Option<&str>) -> Result<Option<u16>, (String, u8)>
         .map_err(|_| (format!("{flag} must be decimal 0..65535"), exit::USAGE))
 }
 
-/// The Master System's: a ROM from address 0, with its header filled in.
+/// A Master System or Mega Drive one: a ROM from address 0, with its header
+/// filled in.
 fn sega(
+    machine: &str,
     code: Option<&str>,
     output: &str,
     force: bool,
@@ -226,16 +235,28 @@ fn sega(
         return Err((format!("--code is required\n\n{USAGE}"), exit::USAGE));
     };
     let out = Path::new(output);
-    check_master_output(out, "sms", &[source], force)
+    let mega_drive = machine == "sega-mega-drive";
+    let extension = match out.extension().and_then(|e| e.to_str()) {
+        _ if !mega_drive => "sms",
+        Some(e) if e.eq_ignore_ascii_case("bin") => "bin",
+        _ => "md",
+    };
+    check_master_output(out, extension, &[source], force)
         .map_err(|(message, code)| (message.to_owned(), code))?;
     let program =
         std::fs::read(source).map_err(|e| (format!("cannot read {source}: {e}"), exit::INPUT))?;
-    let built =
-        build_sega_master_system(&program).map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    let built = if mega_drive {
+        build_sega_mega_drive(&program)
+    } else {
+        build_sega_master_system(&program)
+    };
+    let built = built.map_err(|e| (e.message, basic_error_code(e.kind)))?;
+    // The Mega Drive starts at the address in its second vector.
+    let entry = (built.entry).map_or_else(|| "null".to_owned(), |entry| entry.to_string());
     write_atomic(out, &built.bytes).map_err(|e| (e, exit::OUTPUT))?;
     Ok(if format == AdfFormat::Json {
         format!(
-            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"sega-master-system\",\"format\":\"rom\",\"bytes\":{},\"rom_size\":{},\"code_length\":{},\"entry\":0}}",
+            "{{\"converter_version\":\"{}\",\"status\":\"ok\",\"output\":\"{}\",\"machine\":\"{machine}\",\"format\":\"rom\",\"bytes\":{},\"rom_size\":{},\"code_length\":{},\"entry\":{entry}}}",
             env!("CARGO_PKG_VERSION"),
             json_escape(output),
             built.bytes.len(),
