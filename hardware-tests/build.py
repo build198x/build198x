@@ -108,14 +108,32 @@ def koala_bars():  # sixteen colours, 2.5 characters each
     return b"\x00\x60" + b"\x55" * 8000 + cells + bytes(1000) + b"\x00"
 
 
-def st_bars():  # a DEGAS picture in low resolution: sixteen colours, 20 pixels each
-    colours = (0x000, 0x700, 0x070, 0x007, 0x770, 0x077, 0x707, 0x777,
-               0x333, 0x400, 0x040, 0x004, 0x440, 0x044, 0x404, 0x555)
+# Sixteen colours of 20 pixels each, a digit from 0 to 7 for each of red, green and blue.
+BARS = (0x000, 0x700, 0x070, 0x007, 0x770, 0x077, 0x707, 0x777,
+        0x333, 0x400, 0x040, 0x004, 0x440, 0x044, 0x404, 0x555)
+
+
+def st_bars():  # a DEGAS picture in low resolution
     line = b"".join(
         sum(((x + i) // 20 >> plane & 1) << 15 - i for i in range(16)).to_bytes(2, "big")
         for x in range(0, 320, 16) for plane in range(4)
     )
-    return b"".join(c.to_bytes(2, "big") for c in (0, *colours)) + line * 200
+    return b"".join(c.to_bytes(2, "big") for c in (0, *BARS)) + line * 200
+
+
+def amiga_bars():  # an IFF ILBM picture in low resolution, short enough for an NTSC Amiga
+    def chunk(kind, data):
+        return kind + len(data).to_bytes(4, "big") + data
+
+    size = (320).to_bytes(2, "big") + (200).to_bytes(2, "big")
+    header = size + bytes(4) + bytes([4, 0, 0, 0, 0, 0, 10, 11]) + size
+    colours = bytes((c >> shift & 7) * 0x22 for c in BARS for shift in (8, 4, 0))
+    line = b"".join(
+        sum((x // 20 >> plane & 1) << 319 - x for x in range(320)).to_bytes(40, "big")
+        for plane in range(4)
+    )
+    return chunk(b"FORM", b"ILBM" + chunk(b"BMHD", header) + chunk(b"CMAP", colours)
+                 + chunk(b"CAMG", bytes(4)) + chunk(b"BODY", line * 200))
 
 
 # The consoles have no lettering of their own, and the Amiga test draws its own screen. Each number is a row of five dots.
@@ -315,6 +333,7 @@ def main():
             bytes(row << 2 for row in LETTERS.get(chr(c), LETTERS[" "])) + b"\0"
             for c in range(32, 91))
         save("font.bin", font)
+        screen = save("amiga.iff", amiga_bars())
         for name, title, options in (
             ("amiga.adf", "AMIGA DISK", ()), ("amiga-ffs.adf", "AMIGA FFS DISK", ("--ffs",))
         ):
@@ -326,7 +345,7 @@ def main():
                           for n in range(4))).encode())
             run(ASM, "--dialect", "vasm", "--exe", source, "-o", work / "test")
             run(BUILD, "adf", work / "test", "--volume", "Test", "--name", "test", *options,
-                "--force", "-o", OUT / name)
+                "--screen", screen, "--force", "-o", OUT / name)
             print(OUT / name)
 
         # NES. The program starts at $8000 and the pattern at $9000.
