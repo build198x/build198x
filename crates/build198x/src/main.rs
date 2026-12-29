@@ -4708,6 +4708,8 @@ fn check_master_output(
             "d64" => "output must have a .d64 extension",
             "st" => "output must have a .st extension",
             "crt" => "output must have a .crt extension",
+            "sms" => "output must have a .sms extension",
+            "md" => "output must have a .md or .bin extension",
             "cas" => "output must have a .cas or .wav extension",
             _ => "output must have a .tap extension",
         };

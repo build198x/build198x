@@ -221,3 +221,59 @@ fn a_master_system_cartridge_gets_its_header() {
     }
     assert!(!f.0.join("new.sms").exists());
 }
+
+#[test]
+fn a_mega_drive_cartridge_gets_its_end_and_checksum() {
+    let f = Fixture::new("mega-drive");
+    let run = |machine: &str, args: &str| {
+        Command::new(env!("CARGO_BIN_EXE_build198x"))
+            .current_dir(&f.0)
+            .args(["crt", "--machine", machine])
+            .args(args.split(' '))
+            .output()
+            .expect("run CLI")
+    };
+    let mut game = vec![0; 0x300];
+    game[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    std::fs::write(f.0.join("game.bin"), &game).expect("program");
+    std::fs::write(f.0.join("bare.bin"), [0; 0x300]).expect("no header");
+
+    let out = run(
+        "sega-mega-drive",
+        "--code game.bin -o game.md --format json",
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    for part in [
+        "\"machine\":\"sega-mega-drive\"",
+        "\"rom_size\":131072",
+        "\"entry\":null",
+    ] {
+        assert!(report.contains(part), "{part} in {report}");
+    }
+    let rom = std::fs::read(f.0.join("game.md")).expect("ROM");
+    assert_eq!(rom.len(), 0x2_0000);
+    assert_eq!(rom[0x1a4..0x1a8], [0, 1, 0xff, 0xff]);
+    assert!(
+        run("sega-mega-drive", "--code game.bin -o copy.bin")
+            .status
+            .success()
+    );
+
+    for (args, code) in [
+        ("--code game.bin -o game.md", 5),
+        ("--code game.bin -o game.bin --force", 5),
+        ("--code game.bin -o new.rom", 2),
+        ("--code game.bin -o new.md --entry 512", 2),
+        ("--code bare.bin -o new.md", 4),
+    ] {
+        let refused = run("sega-mega-drive", args);
+        assert_eq!(refused.status.code(), Some(code), "{args}");
+    }
+    assert!(!f.0.join("new.md").exists());
+    // The message names the extension the machine wants.
+    for (machine, extension) in [("sega-mega-drive", ".md"), ("sega-master-system", ".sms")] {
+        let refused = run(machine, "--code game.bin -o new.rom");
+        assert!(text(&refused.stderr).contains(extension), "{machine}");
+    }
+}

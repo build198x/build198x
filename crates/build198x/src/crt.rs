@@ -481,6 +481,109 @@ pub fn build_sega_master_system(code: &[u8]) -> Result<Built, Error> {
     })
 }
 
+/// The Mega Drive's header, which the program supplies.
+const MEGA_DRIVE_HEADER: std::ops::Range<usize> = 0x100..0x200;
+const MEGA_DRIVE_CHECKSUM: usize = 0x18e;
+const MEGA_DRIVE_ROM_START: usize = 0x1a0;
+const MEGA_DRIVE_ROM_END: usize = 0x1a4;
+/// 128K, the smallest size this makes.
+const MEGA_DRIVE_SMALLEST: usize = 0x2_0000;
+/// The largest ROM the 68000 sees without extra hardware in the cartridge.
+const MEGA_DRIVE_LARGEST: usize = 0x40_0000;
+
+/// Master a Mega Drive cartridge: pad `code` to a size ROMs come in, then
+/// write the ROM's addresses and checksum into the header it already has.
+///
+/// `code` is the ROM from address 0, starting with the 68000's vectors. The
+/// title and other details in the header stay as they are.
+///
+/// # Errors
+/// `code` has no header, or doesn't fit in 4 MB.
+pub fn build_sega_mega_drive(code: &[u8]) -> Result<Built, Error> {
+    if code.is_empty() {
+        return Err(Error::input(0, "the CODE is empty"));
+    }
+    if code.len() > MEGA_DRIVE_LARGEST {
+        return Err(Error::build(format!(
+            "the CODE is {} bytes; a Mega Drive cartridge holds up to {MEGA_DRIVE_LARGEST}",
+            code.len()
+        )));
+    }
+    // Consoles with a start-up ROM check for SEGA here before starting a game.
+    let header = code.get(MEGA_DRIVE_HEADER);
+    if !header.is_some_and(|header| header.starts_with(b"SEGA")) {
+        return Err(Error::build(
+            "the CODE has no header; put one at 256-511 ($100-$1FF), starting with \"SEGA MEGA DRIVE \" or \"SEGA GENESIS    \"",
+        ));
+    }
+    let rom_size = code.len().next_power_of_two().max(MEGA_DRIVE_SMALLEST);
+    let mut rom = code.to_vec();
+    rom.resize(rom_size, 0xff);
+    rom[MEGA_DRIVE_ROM_START..MEGA_DRIVE_ROM_END].fill(0);
+    let end = u32::try_from(rom_size - 1).expect("at most 4 MB");
+    rom[MEGA_DRIVE_ROM_END..MEGA_DRIVE_ROM_END + 4].copy_from_slice(&end.to_be_bytes());
+    // Every word after the header.
+    let checksum = rom[MEGA_DRIVE_HEADER.end..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0_u16, |sum, word| {
+            sum.wrapping_add(u16::from_be_bytes(*word))
+        });
+    rom[MEGA_DRIVE_CHECKSUM..MEGA_DRIVE_CHECKSUM + 2].copy_from_slice(&checksum.to_be_bytes());
+    Ok(Built {
+        bytes: rom,
+        rom_size,
+        entry: None,
+    })
+}
+
+#[cfg(test)]
+mod mega_drive_tests {
+    use super::*;
+
+    fn program(length: usize) -> Vec<u8> {
+        let mut code = vec![1; length];
+        code[0x100..0x200].fill(b' ');
+        code[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+        code[0x150..0x154].copy_from_slice(b"GAME");
+        code
+    }
+
+    #[test]
+    fn the_header_gets_the_roms_end_and_checksum() {
+        let code = program(0x204);
+        let rom = build_sega_mega_drive(&code).expect("build").bytes;
+        assert_eq!(rom.len(), MEGA_DRIVE_SMALLEST);
+        assert_eq!(rom[0x1a0..0x1a8], [0, 0, 0, 0, 0, 1, 0xff, 0xff]);
+        // Two words of $0101, then $FFFF to the end.
+        let blank = u32::try_from((rom.len() - 0x204) / 2).expect("small");
+        let sum = (0x202 + blank * 0xffff) & 0xffff;
+        assert_eq!(u32::from(u16::from_be_bytes([rom[0x18e], rom[0x18f]])), sum);
+        // Everything else is the program's own.
+        let mut same = rom[..0x204].to_vec();
+        same[0x18e..0x190].fill(b' ');
+        same[0x1a0..0x1a8].fill(b' ');
+        assert_eq!(same, code);
+        assert!(rom[0x204..].iter().all(|b| *b == 0xff));
+    }
+
+    #[test]
+    fn finishing_a_finished_rom_changes_nothing() {
+        let once = build_sega_mega_drive(&program(0x3_0001)).expect("build");
+        assert_eq!(once.rom_size, 0x4_0000);
+        assert_eq!(build_sega_mega_drive(&once.bytes).expect("again"), once);
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_a_cartridge_is_refused() {
+        for code in [vec![], vec![0; 0x100], vec![0; 0x400], program(0x40_0001)] {
+            assert!(build_sega_mega_drive(&code).is_err(), "{}", code.len());
+        }
+        assert!(build_sega_mega_drive(&program(0x40_0000)).is_ok());
+    }
+}
+
 #[cfg(test)]
 mod sega_tests {
     use super::*;

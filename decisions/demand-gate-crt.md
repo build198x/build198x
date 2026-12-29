@@ -100,3 +100,27 @@ real console.
 Bank-switched cartridges such as EasyFlash and the MSX's MegaROMs, Ultimax
 cartridges, BASIC programs for the Commodores, programs copied to RAM before they
 start, loading screens, and raw C64 ROM files for an EPROM programmer.
+
+## The Mega Drive (2026-12-29, build198x/build198x#61)
+
+`--machine sega-mega-drive` finishes a ROM of up to 4 MB. It is the last step of
+building a game with a program for each of the console's two processors. A build
+script runs the earlier ones, because Build198x is a set of tools and doesn't run
+Asm198x.
+
+- **The program supplies the header.** Most of it is the author's to say: the title,
+  the copyright, the controllers, the regions. The tool only fills in what depends
+  on the finished file: where the ROM starts and ends, and the checksum. It refuses
+  a program without `SEGA` at `$100`, which later consoles check for.
+- **The checksum is the sum of the words from `$200` to the end**, padding included,
+  as Sega's *Genesis Software Manual* gives it. Of 90 games
+  and homebrew ROMs, picked at random after leaving out marked hacks, prototypes
+  and bad dumps, 68 have exactly that sum.
+- **Padding is `$FF`**, as the manual asks.
+- **Sizes are powers of two, from 128K.** 75 of the 90 are. The odd sizes that real
+  cartridges came in aren't offered, because padding to the next size does the job.
+- **4 MB is the limit.** Past that, a cartridge needs hardware to switch banks.
+
+A two-processor example ran in Emu198x 0.75.1 and MAME as a Japanese, an American
+and a European console. It also passed the American start-up ROM in MAME, which
+showed nothing when the header was spoiled. No real console has run it.
